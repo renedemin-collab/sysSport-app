@@ -577,7 +577,6 @@ function viewHeute() {
   const todayK = (ks || []).filter(e => dayKey(e.s) === t && !e.trial);
   const trialsToday = (tr || []).filter(l => l.date === t && l.status !== "Abgesagt");
   const wsToday = (ws || []).filter(w => dayKey(w.s) === t || (w.allDay && w.s <= now && w.e > now));
-  const ha = state.links.filter(l => l.cat === "ha");
   const v = [h("h1", null, "Hallo " + ((state.me && state.me.name) || "") + "!"), h("p", { class: "sub", style: "margin:6px 0 0" }, fDayLong.format(new Date()))];
   v.push(zeitButton());
   if (haCfg() && hasArea("check")) v.push(h("a", { class: "btn big checkbtn", href: "#gym" }, "Feierabend-Check", haOpenCount() != null ? h("span", { class: "badge2" }, haOpenCount() ? haOpenCount() + " offen" : "✓ erledigt") : null));
@@ -594,7 +593,6 @@ function viewHeute() {
   }
   if (trialsToday.length && hasArea("probe")) { v.push(h("div", { class: "kicker" }, "Probetrainings heute")); v.push(h("div", { class: "list" }, trialsToday.map(trialCard))); }
   if (wsToday.length && hasArea("schulen")) { v.push(h("div", { class: "kicker" }, "An Schulen heute")); v.push(h("div", { class: "list" }, wsToday.map(wsCard))); }
-  if (ha.length || haTile()) { v.push(h("div", { class: "kicker" }, "Home Assistant")); if (haTile()) v.push(haTile()); if (ha.length) v.push(h("div", { class: "tiles", style: "margin-top:8px" }, ha.map(l => tile(l, "ha")))); }
   return v;
 }
 /* ---------- Feierabend-Check (Home Assistant via edge function "ha") ---------- */
@@ -888,14 +886,9 @@ function viewMehr() {
   if (isAdmin()) v.push(uploadForm());
   // Tools
   const z = state.me && state.me.zeiterfassung;
-  const tools = state.links.filter(l => l.cat === "tools"), ha = state.links.filter(l => l.cat === "ha");
+  const tools = state.links.filter(l => l.cat === "tools");
   v.push(h("div", { class: "kicker" }, "Zeiterfassung"));
   v.push(z ? zeitButton() : h("p", { class: "empty" }, "Für dich ist noch keine Zeiterfassung hinterlegt."));
-  v.push(h("div", { class: "kicker" }, "Home Assistant"));
-  if (haCfg() && hasArea("check")) v.push(h("a", { class: "btn big checkbtn", href: "#gym", style: "margin:0 0 8px" }, "Feierabend-Check öffnen"));
-  if (haTile()) v.push(haTile());
-  if (ha.length) v.push(h("div", { class: "tiles", style: "margin-top:8px" }, ha.map(l => tile(l, "ha"))));
-  else if (!haTile()) v.push(h("p", { class: "empty" }, "Noch kein Home-Assistant-Dashboard hinterlegt."));
   if (tools.length) { v.push(h("div", { class: "kicker" }, "Apps & Links")); v.push(h("div", { class: "tiles" }, tools.map(l => tile(l)))); }
   if (isAdmin()) v.push(...adminView());
   v.push(h("div", { class: "kicker" }, "Konto"));
@@ -1066,18 +1059,17 @@ function adminView() {
   v.push(f);
   // Settings: Zeiterfassung URLs
   const sf = h("form", { class: "box" },
-    h("div", { class: "kicker", style: "margin:0" }, "Zeiterfassung & Home Assistant"),
+    h("div", { class: "kicker", style: "margin:0" }, "Zeiterfassung"),
     h("label", { class: "f" }, "Timetrack-Adresse (Web)", h("input", { type: "url", id: "setTT", value: state.settings.timetrack_url || "", placeholder: "https://…" })),
     h("label", { class: "f" }, "Crewmeister-Adresse (Web)", h("input", { type: "url", id: "setCM", value: state.settings.crewmaster_url || "", placeholder: "https://…" })),
     h("label", { class: "f" }, "Timetrack-App Android (Paketname, aus der Play-Store-Adresse „id=…“)", h("input", { type: "text", id: "setTTa", value: state.settings.timetrack_android || "", placeholder: "z. B. de.firma.app" })),
     h("label", { class: "f" }, "Timetrack-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setTTi", value: state.settings.timetrack_ios || "", placeholder: "https://apps.apple.com/…" })),
     h("label", { class: "f" }, "Crewmeister-App Android (Paketname)", h("input", { type: "text", id: "setCMa", value: state.settings.crewmaster_android || "", placeholder: "com.crewmeister.timetrackCM" })),
     h("label", { class: "f" }, "Crewmeister-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setCMi", value: state.settings.crewmaster_ios || "", placeholder: "https://apps.apple.com/…" })),
-    h("label", { class: "f" }, "Home Assistant Dashboard (Adresse)", h("input", { type: "url", id: "setHA", value: state.settings.ha_dashboard_url || "", placeholder: "https://…/dashboard-trainer/0" })),
     h("button", { class: "btn cta", type: "submit" }, "Speichern"));
   sf.addEventListener("submit", async e => {
     e.preventDefault();
-    const vals = { timetrack_url: sf.querySelector("#setTT").value.trim(), crewmaster_url: sf.querySelector("#setCM").value.trim(), ha_dashboard_url: sf.querySelector("#setHA").value.trim(),
+    const vals = { timetrack_url: sf.querySelector("#setTT").value.trim(), crewmaster_url: sf.querySelector("#setCM").value.trim(),
       timetrack_ios: sf.querySelector("#setTTi").value.trim(), crewmaster_ios: sf.querySelector("#setCMi").value.trim() };
     if (Object.values(vals).some(x => x && !safeUrl(x))) { toast("Adressen müssen mit https:// beginnen"); return; }
     const pk = { timetrack_android: sf.querySelector("#setTTa").value.trim(), crewmaster_android: sf.querySelector("#setCMa").value.trim() };
@@ -1093,7 +1085,7 @@ function adminView() {
     h("div", { class: "kicker", style: "margin:0" }, "Link hinzufügen"),
     h("input", { type: "text", id: "lTitle", placeholder: "Titel, z. B. Licht Halle", required: true, maxlength: 60 }),
     h("input", { type: "url", id: "lUrl", placeholder: "https://…", required: true }),
-    h("div", { class: "row" }, h("select", { id: "lCat", "aria-label": "Bereich" }, h("option", { value: "ha" }, "Home Assistant"), h("option", { value: "tools" }, "Apps & Links")),
+    h("div", { class: "row" }, h("select", { id: "lCat", "aria-label": "Bereich" }, h("option", { value: "tools" }, "Apps & Links")),
       h("input", { type: "text", id: "lNote", placeholder: "Kurzinfo (optional)", maxlength: 80 })),
     h("button", { class: "btn cta", type: "submit" }, "Speichern"));
   lf.addEventListener("submit", async e => {
