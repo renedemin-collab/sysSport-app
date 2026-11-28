@@ -199,3 +199,18 @@ nav.tabs .badge{position:absolute;top:4px;left:calc(50% + 8px);min-width:18px;he
 .sw{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:transparent;color:inherit;padding:6px 10px;min-height:40px;font-size:13px;font-weight:600}
 .sw.on{border-color:var(--fg)}
 .doc .swatch{width:28px;height:28px}
+.checkbtn{margin-top:8px;background:var(--surface);border-color:var(--line);justify-content:space-between;text-transform:uppercase;letter-spacing:.08em;font-weight:800;font-size:13px}
+.badge2{background:var(--brand);color:var(--on-brand);padding:4px 10px;font-size:12px;letter-spacing:.04em;border-radius:2px}
+.checkhead{margin-top:14px;padding:14px;font-family:var(--f-display);font-size:22px;line-height:1.15;display:flex;flex-direction:column;gap:4px}
+.checkhead small{font-family:var(--f-ui);font-size:12px;opacity:.8}
+.checkhead.bad{background:var(--brand);color:var(--on-brand)}
+.checkhead.good{background:#1f5f2c;color:#fff}
+.tile.chk{min-height:84px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--muted);margin-right:8px;vertical-align:middle}
+.dot.g{background:#2ecc59}.dot.r{background:#e53935}
+button.lead.task{flex-direction:row;align-items:center;gap:12px;text-align:left;border:0;color:inherit;width:100%;font:inherit;min-height:56px}
+button.lead.task .nm{display:flex;flex-direction:column;flex:1;font-weight:600}
+button.lead.task.done{opacity:.75}
+.tile.robot{border:0;color:inherit;text-align:left;font:inherit}
+.task .mark{width:24px;height:24px;flex:none;display:grid;place-items:center;border:1px solid var(--line);font-size:13px;font-weight:800}
+.task .mark.yes{background:#2ecc59;color:#000;border-color:#2ecc59}

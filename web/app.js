@@ -26,7 +26,7 @@ const ZE = { timetrack: "Timetrack", crewmaster: "Crewmeister" };
 const state = {
   authDraft: null, session: null, me: null, route: "heute", authMode: "login", authBusy: false, authMsg: null,
   snaps: {}, links: [], docs: [], settings: {}, loading: true, err: null,
-  team: [], infos: [], colors: [], prep: {}, colorOpen: null, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
+  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
   admin: { profiles: [], invites: [], loaded: false, lastCode: null }, confirmDel: null, busy: {}
 };
 
@@ -576,6 +576,7 @@ function viewHeute() {
   const ha = state.links.filter(l => l.cat === "ha");
   const v = [h("h1", null, "Hallo " + ((state.me && state.me.name) || "") + "!"), h("p", { class: "sub", style: "margin:6px 0 0" }, fDayLong.format(new Date()))];
   v.push(zeitButton());
+  if (haCfg()) v.push(h("a", { class: "btn big checkbtn", href: "#check" }, "Feierabend-Check", haOpenCount() != null ? h("span", { class: "badge2" }, haOpenCount() ? haOpenCount() + " offen" : "✓ erledigt") : null));
   const backlog = Object.values(state.att).filter(a => !a.done).sort((x, y) => x.s - y.s);
   if (isAdmin() && backlog.length) { v.push(h("div", { class: "kicker" }, "Von Trainern abgehakt – in Virtuagym nachtragen", h("span", { class: "cnt" }, String(backlog.length)))); v.push(h("div", { class: "list" }, backlog.map(backlogCard))); }
   v.push(h("div", { class: "stats" },
@@ -588,6 +589,93 @@ function viewHeute() {
   if (trialsToday.length) { v.push(h("div", { class: "kicker" }, "Probetrainings heute")); v.push(h("div", { class: "list" }, trialsToday.map(trialCard))); }
   if (wsToday.length) { v.push(h("div", { class: "kicker" }, "An Schulen heute")); v.push(h("div", { class: "list" }, wsToday.map(wsCard))); }
   if (ha.length || haTile()) { v.push(h("div", { class: "kicker" }, "Home Assistant")); if (haTile()) v.push(haTile()); if (ha.length) v.push(h("div", { class: "tiles", style: "margin-top:8px" }, ha.map(l => tile(l, "ha")))); }
+  return v;
+}
+/* ---------- Feierabend-Check (Home Assistant via edge function "ha") ---------- */
+function haCfg() { try { const c = JSON.parse(state.settings.ha_config || ""); return c && c.tasks ? c : null; } catch { return null; } }
+async function haFetch(payload) {
+  const { data: s } = await sb.auth.getSession();
+  const r = await fetch(cfg.supabaseUrl + "/functions/v1/ha", { method: "POST",
+    headers: { "Content-Type": "application/json", apikey: cfg.supabaseKey, Authorization: "Bearer " + (s.session && s.session.access_token) }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("Fehler " + r.status));
+  return j;
+}
+async function loadHa(silent) {
+  if (!haCfg() || state.ha.loading) return;
+  state.ha.loading = true; if (!silent) paint();
+  try { const j = await haFetch({ action: "states" }); state.ha.states = j.states || {}; state.ha.err = null; state.ha.at = Date.now(); }
+  catch (e) { state.ha.err = "Home Assistant nicht erreichbar (" + e.message + ")"; }
+  state.ha.loading = false; paint();
+}
+setInterval(() => { if (state.session && state.route === "check" && document.visibilityState === "visible") loadHa(true); }, 20000);
+const haState = id => (state.ha.states && state.ha.states[id]) || null;
+function haOpenCount() {
+  const c = haCfg(); if (!c || !state.ha.states) return null;
+  const tasks = c.tasks.filter(t => (haState(t.id) || {}).state !== "Done").length;
+  const checks = c.checks.filter(k => { const st = haState(k.id); return st && st.state !== "OK"; }).length;
+  return tasks + checks;
+}
+function myDienstOption() {
+  const c = haCfg(); const d = haState(c.dienst); const opts = (d && d.attrs && d.attrs.options) || [];
+  const me = fold(state.me && state.me.name);
+  return opts.find(o => fold(o) === me) || opts.find(o => me && fold(o).startsWith(me.slice(0, 3))) || null;
+}
+async function haCall(id, service, data, key) {
+  state.ha.pending[key || id] = true; paint();
+  try { await haFetch({ action: "call", entity: id, service, data }); }
+  catch (e) { toast("Home Assistant: " + e.message); }
+  delete state.ha.pending[key || id];
+  await new Promise(r => setTimeout(r, 600));
+  await loadHa(true);
+}
+async function ensureDienst() {
+  const c = haCfg(); const mine = myDienstOption(); const cur = (haState(c.dienst) || {}).state;
+  if (mine && cur !== mine) await haFetch({ action: "call", entity: c.dienst, service: "input_select.select_option", data: { option: mine } }).catch(() => {});
+}
+async function toggleTask(t) {
+  const done = (haState(t.id) || {}).state === "Done";
+  state.ha.pending[t.id] = true;
+  if (state.ha.states && state.ha.states[t.id]) state.ha.states[t.id].state = done ? "To do" : "Done";
+  paint();
+  await ensureDienst();
+  await haCall(t.id, "input_select.select_option", { option: done ? "To do" : "Done" });
+}
+function viewCheck() {
+  const c = haCfg();
+  const v = [h("h1", null, "Feierabend-Check")];
+  if (!c) return v.concat(h("p", { class: "empty" }, "Noch nicht eingerichtet."));
+  if (state.ha.err) v.push(h("p", { class: "note err" }, state.ha.err));
+  if (!state.ha.states) return v.concat(h("div", { class: "list" }, [1, 2, 3].map(() => h("div", { class: "skel" }))));
+  const open = haOpenCount();
+  v.push(h("div", { class: "checkhead " + (open ? "bad" : "good") }, open ? "❗ Noch etwas zu tun" : "✅ Alles erledigt – schönen Feierabend!",
+    h("small", null, "Stand " + fTime.format(new Date(state.ha.at)) + " · aktualisiert sich automatisch")));
+  // Dienst
+  const d = haState(c.dienst), mine = myDienstOption(), cur = d ? d.state : "—";
+  v.push(h("div", { class: "kicker" }, "Wer hat Dienst?"));
+  v.push(h("div", { class: "lead" }, h("div", { class: "head" }, h("div", { class: "ttl" }, cur && cur !== "—" ? cur : "Noch niemand gewählt"),
+    mine && cur !== mine ? h("button", { class: "btn cta small", type: "button", disabled: !!state.ha.pending[c.dienst], onclick: () => haCall(c.dienst, "input_select.select_option", { option: mine }) }, "Ich habe Dienst") : (mine ? h("span", { class: "pill ok" }, "Du") : null)),
+    !mine ? h("div", { class: "sub" }, "Dein Name ist in Home Assistant nicht als Trainer hinterlegt.") : null));
+  // Hints
+  const hints = (c.hints || []).filter(x => (haState(x.id) || {}).state === "on");
+  if (hints.length) v.push(h("div", { class: "list", style: "margin-top:8px" }, hints.map(x => h("div", { class: "note err" }, x.text))));
+  // Auto checks
+  v.push(h("div", { class: "kicker" }, "Automatisch geprüft"));
+  v.push(h("div", { class: "tiles" }, c.checks.map(k => { const st = haState(k.id); const ok = st && st.state === "OK";
+    return h("div", { class: "tile chk" }, h("div", { class: "t" }, h("span", { class: "dot " + (st ? (ok ? "g" : "r") : "") }), k.label), h("div", { class: "n" }, st ? (ok ? "alles gut" : st.state) : "–")); })));
+  if (c.fensterHinweis) v.push(h("p", { class: "note" }, c.fensterHinweis));
+  // Tasks
+  v.push(h("div", { class: "kicker" }, "Abhaken (antippen)"));
+  v.push(h("div", { class: "list" }, c.tasks.map(t => { const st = haState(t.id); const done = st && st.state === "Done";
+    return h("button", { class: "lead task" + (done ? " done" : ""), type: "button", disabled: !!state.ha.pending[t.id], onclick: () => toggleTask(t) },
+      h("span", { class: "mark" + (done ? " yes" : "") }, done ? "✓" : ""),
+      h("span", { class: "nm" }, t.label, h("small", { class: "stamp" }, done ? "Erledigt" + (st.changed ? " · " + stamp(null, st.changed).replace(/^jemand, /, "") : "") : "To do"))); })));
+  // Robots
+  v.push(h("div", { class: "kicker" }, "Roboter starten"));
+  v.push(h("div", { class: "tiles" }, c.robots.map(rb => h("button", { class: "tile robot", type: "button", disabled: !!state.ha.pending[rb.id],
+    onclick: () => { if (confirm(rb.confirm || (rb.label + " starten?"))) haCall(rb.id, rb.service).then(() => toast(rb.label + " gestartet")); } },
+    h("div", { class: "t" }, "🤖 " + rb.label), h("div", { class: "n" }, state.ha.pending[rb.id] ? "startet …" : "Antippen zum Starten")))));
+  v.push(h("p", { class: "sub", style: "margin-top:16px" }, "Alles wird direkt in Home Assistant gespeichert – die Feierabend-Warnung arbeitet damit weiter."));
   return v;
 }
 function viewGym() {
@@ -729,6 +817,7 @@ function viewMehr() {
   v.push(h("div", { class: "kicker" }, "Zeiterfassung"));
   v.push(z ? zeitButton() : h("p", { class: "empty" }, "Für dich ist noch keine Zeiterfassung hinterlegt."));
   v.push(h("div", { class: "kicker" }, "Home Assistant"));
+  if (haCfg()) v.push(h("a", { class: "btn big checkbtn", href: "#check", style: "margin:0 0 8px" }, "Feierabend-Check öffnen"));
   if (haTile()) v.push(haTile());
   if (ha.length) v.push(h("div", { class: "tiles", style: "margin-top:8px" }, ha.map(l => tile(l, "ha"))));
   else if (!haTile()) v.push(h("p", { class: "empty" }, "Noch kein Home-Assistant-Dashboard hinterlegt."));
@@ -988,7 +1077,7 @@ function paint() {
     h("button", { class: "iconbtn" + (state.loading ? " spin" : ""), type: "button", "aria-label": "Neu laden", onclick: loadAll },
       icon("refresh"))));
   const r = state.route;
-  const nodes = r === "gym" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
+  const nodes = r === "check" ? viewCheck() : r === "gym" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
   const banner = state.preview ? h("div", { class: "preview" }, h("span", null, "Ansicht als Trainer – so sieht dein Team die App."),
     h("button", { class: "btn small", type: "button", onclick: () => { state.preview = false; paint(); } }, "Beenden")) : null;
   const main = h("main", { class: "wrap" }, banner, state.err ? h("p", { class: "note err" }, state.err) : null, nodes);
@@ -1004,9 +1093,10 @@ function paintKeepFocus(id) {
 }
 function route() {
   const r = (location.hash || "").slice(1);
-  state.route = TABS.some(([k]) => k === r) ? r : "heute";
+  state.route = TABS.some(([k]) => k === r) || r === "check" ? r : "heute";
   paint(); window.scrollTo(0, 0);
   if (state.route === "mehr" && isAdmin() && !state.admin.loaded) loadAdmin();
+  if (state.route === "check") loadHa();
 }
 window.addEventListener("hashchange", route);
 // Refresh when the app comes back to the foreground (data changes every 15 min).
