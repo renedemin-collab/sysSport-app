@@ -538,12 +538,15 @@ const upcomingTrials = () => (trials() || []).filter(l => l.date >= todayKey() &
 function zeitButton() {
   const z = state.me && state.me.zeiterfassung;
   if (!z) return null;
-  const url = safeUrl(state.settings[z + "_url"]);
+  // Without a web address the Play Store page of the app is the fallback.
+  const pkg = String(state.settings[z + "_android"] || "").trim();
+  const url = safeUrl(state.settings[z + "_url"]) || (pkg ? "https://play.google.com/store/apps/details?id=" + encodeURIComponent(pkg) : safeUrl(state.settings[z + "_ios"]));
   if (!url) return h("p", { class: "note" }, "Zeiterfassung: " + ZE[z] + " (Link ist noch nicht hinterlegt).");
   const app = appLink(z, url);
+  const hasWeb = !!safeUrl(state.settings[z + "_url"]);
   return h("div", { class: "zeit" },
     h("a", { class: "btn cta big", href: app.href, target: app.native ? null : "_blank", rel: "noopener" }, "Zeiterfassung · " + ZE[z]),
-    app.native ? h("a", { class: "sub zeitweb", href: url, target: "_blank", rel: "noopener" }, "Stattdessen im Browser öffnen") : null);
+    app.native && hasWeb ? h("a", { class: "sub zeitweb", href: url, target: "_blank", rel: "noopener" }, "Stattdessen im Browser öffnen") : null);
 }
 /* Open the time-tracking vendor's native app when it is configured:
    Android starts the installed app by package name (falls back to the web address if it is missing),
