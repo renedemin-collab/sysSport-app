@@ -182,3 +182,5 @@ nav.tabs .badge{position:absolute;top:4px;left:calc(50% + 8px);min-width:18px;he
 .cp b{font-weight:600}
 .cp .actions{margin-top:4px}
 .lead .deal{margin-top:0}
+.zeit{margin-top:16px;display:flex;flex-direction:column;gap:6px}
+.zeitweb{text-align:center;text-decoration:underline}

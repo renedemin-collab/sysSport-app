@@ -21,7 +21,7 @@ const LEAD = {
   "NEW": ["Neu", "soon"], "OPEN": ["Offen", "soon"], "CONNECTED": ["Kontakt aufgenommen", "ok"],
   "IN_PROGRESS": ["In Bearbeitung", "ok"], "OPEN_DEAL": ["Offener Deal", "ok"]
 };
-const ZE = { timetrack: "Timetrack", crewmaster: "Crewmaster" };
+const ZE = { timetrack: "Timetrack", crewmaster: "Crewmeister" };
 
 const state = {
   authDraft: null, session: null, me: null, route: "heute", authMode: "login", authBusy: false, authMsg: null,
@@ -463,7 +463,23 @@ function zeitButton() {
   if (!z) return null;
   const url = safeUrl(state.settings[z + "_url"]);
   if (!url) return h("p", { class: "note" }, "Zeiterfassung: " + ZE[z] + " (Link ist noch nicht hinterlegt).");
-  return h("a", { class: "btn cta big", href: url, target: "_blank", rel: "noopener", style: "margin-top:16px" }, "Zeiterfassung · " + ZE[z]);
+  const app = appLink(z, url);
+  return h("div", { class: "zeit" },
+    h("a", { class: "btn cta big", href: app.href, target: app.native ? null : "_blank", rel: "noopener" }, "Zeiterfassung · " + ZE[z]),
+    app.native ? h("a", { class: "sub zeitweb", href: url, target: "_blank", rel: "noopener" }, "Stattdessen im Browser öffnen") : null);
+}
+/* Open the time-tracking vendor's native app when it is configured:
+   Android starts the installed app by package name (falls back to the web address if it is missing),
+   iOS opens the App Store page, which shows "Öffnen" when the app is installed. */
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function appLink(z, url) {
+  const pkg = String(state.settings[z + "_android"] || "").trim();
+  const ios = safeUrl(state.settings[z + "_ios"]);
+  if (IS_ANDROID && /^[a-zA-Z][\w.]+$/.test(pkg))
+    return { native: true, href: "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=" + pkg + ";S.browser_fallback_url=" + encodeURIComponent(url) + ";end" };
+  if (IS_IOS && ios) return { native: true, href: ios };
+  return { native: false, href: url };
 }
 function tile(l, cls) {
   return h("a", { class: "tile" + (cls ? " " + cls : ""), href: safeUrl(l.url), target: "_blank", rel: "noopener" },
@@ -746,7 +762,7 @@ function shareCode(name, email, code) {
 }
 function zeSelect(value, onchange) {
   const s = h("select", { "aria-label": "Zeiterfassung", onchange: e => onchange(e.target.value || null) },
-    h("option", { value: "" }, "Keine Zeiterfassung"), h("option", { value: "timetrack" }, "Timetrack"), h("option", { value: "crewmaster" }, "Crewmaster"));
+    h("option", { value: "" }, "Keine Zeiterfassung"), h("option", { value: "timetrack" }, "Timetrack"), h("option", { value: "crewmaster" }, "Crewmeister"));
   s.value = value || ""; return s;
 }
 function adminView() {
@@ -792,15 +808,23 @@ function adminView() {
   v.push(f);
   // Settings: Zeiterfassung URLs
   const sf = h("form", { class: "box" },
-    h("div", { class: "kicker", style: "margin:0" }, "Links Zeiterfassung & Home Assistant"),
-    h("label", { class: "f" }, "Timetrack-Adresse", h("input", { type: "url", id: "setTT", value: state.settings.timetrack_url || "", placeholder: "https://…" })),
-    h("label", { class: "f" }, "Crewmaster-Adresse", h("input", { type: "url", id: "setCM", value: state.settings.crewmaster_url || "", placeholder: "https://…" })),
+    h("div", { class: "kicker", style: "margin:0" }, "Zeiterfassung & Home Assistant"),
+    h("label", { class: "f" }, "Timetrack-Adresse (Web)", h("input", { type: "url", id: "setTT", value: state.settings.timetrack_url || "", placeholder: "https://…" })),
+    h("label", { class: "f" }, "Crewmeister-Adresse (Web)", h("input", { type: "url", id: "setCM", value: state.settings.crewmaster_url || "", placeholder: "https://…" })),
+    h("label", { class: "f" }, "Timetrack-App Android (Paketname, aus der Play-Store-Adresse „id=…“)", h("input", { type: "text", id: "setTTa", value: state.settings.timetrack_android || "", placeholder: "z. B. de.firma.app" })),
+    h("label", { class: "f" }, "Timetrack-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setTTi", value: state.settings.timetrack_ios || "", placeholder: "https://apps.apple.com/…" })),
+    h("label", { class: "f" }, "Crewmeister-App Android (Paketname)", h("input", { type: "text", id: "setCMa", value: state.settings.crewmaster_android || "", placeholder: "com.crewmeister.timetrackCM" })),
+    h("label", { class: "f" }, "Crewmeister-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setCMi", value: state.settings.crewmaster_ios || "", placeholder: "https://apps.apple.com/…" })),
     h("label", { class: "f" }, "Home Assistant Dashboard (Adresse)", h("input", { type: "url", id: "setHA", value: state.settings.ha_dashboard_url || "", placeholder: "https://…/dashboard-trainer/0" })),
     h("button", { class: "btn cta", type: "submit" }, "Speichern"));
   sf.addEventListener("submit", async e => {
     e.preventDefault();
-    const vals = { timetrack_url: sf.querySelector("#setTT").value.trim(), crewmaster_url: sf.querySelector("#setCM").value.trim(), ha_dashboard_url: sf.querySelector("#setHA").value.trim() };
+    const vals = { timetrack_url: sf.querySelector("#setTT").value.trim(), crewmaster_url: sf.querySelector("#setCM").value.trim(), ha_dashboard_url: sf.querySelector("#setHA").value.trim(),
+      timetrack_ios: sf.querySelector("#setTTi").value.trim(), crewmaster_ios: sf.querySelector("#setCMi").value.trim() };
     if (Object.values(vals).some(x => x && !safeUrl(x))) { toast("Adressen müssen mit https:// beginnen"); return; }
+    const pk = { timetrack_android: sf.querySelector("#setTTa").value.trim(), crewmaster_android: sf.querySelector("#setCMa").value.trim() };
+    if (Object.values(pk).some(x => x && !/^[a-zA-Z][\w.]+$/.test(x))) { toast("Paketname ungültig (nur Buchstaben, Ziffern, Punkte)"); return; }
+    Object.assign(vals, pk);
     const rs = await Promise.all(Object.entries(vals).map(([key, value]) => sb.from("app_settings").update({ value }).eq("key", key)));
     if (rs.some(r => r.error)) { toast("Speichern nicht möglich"); return; }
     Object.assign(state.settings, vals); toast("Gespeichert"); paint();
