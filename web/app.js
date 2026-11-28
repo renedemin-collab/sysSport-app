@@ -536,7 +536,7 @@ function trialCard(l) {
       h("div", { style: "min-width:0" }, h("div", { class: "when" }, keyLabel(l.date) + (l.time ? ", " + l.time : "")), h("div", { class: "ttl" }, l.name),
         l.interest ? h("div", { class: "sub" }, l.interest) : null),
       h("span", { class: "pill " + cls }, st)),
-    tel ? h("div", { class: "actions" }, h("a", { class: "btn", href: "tel:" + tel }, "Anrufen"), h("a", { class: "btn", href: "https://wa.me/" + tel.replace(/^\+/, "").replace(/^0/, "49") , target: "_blank", rel: "noopener" }, "WhatsApp")) : null);
+    tel ? h("div", { class: "actions" }, h("a", { class: "btn", href: "tel:" + tel }, "Anrufen"), h("a", { class: "btn", href: waLink(tel), target: "_blank", rel: "noopener" }, "WhatsApp")) : null);
 }
 const upcomingTrials = () => (trials() || []).filter(l => l.date >= todayKey() && l.status !== "Abgesagt");
 function zeitButton() {
@@ -846,7 +846,20 @@ async function openDoc(d) {
 }
 function docKind(d) { const x = (d.file_name.split(".").pop() || "").toUpperCase(); return x.length <= 4 ? x : "DATEI"; }
 const telHref = p => "tel:" + String(p || "").replace(/[^\d+]/g, "");
-const waHref = p => { let d = String(p || "").replace(/[^\d+]/g, ""); if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2); else if (d.startsWith("0")) d = "49" + d.slice(1); return "https://wa.me/" + d; };
+/* WhatsApp links. On Android the user can pick which WhatsApp opens (stored per device):
+   "" = system default, "com.whatsapp" = WhatsApp, "com.whatsapp.w4b" = WhatsApp Business. */
+const WA_APPS = [["", "Standard (Handy entscheidet)"], ["com.whatsapp", "WhatsApp"], ["com.whatsapp.w4b", "WhatsApp Business"]];
+function waPref() { try { return localStorage.getItem("syssport-wa") || ""; } catch { return ""; } }
+function waNumber(p) { let d = String(p || "").replace(/[^\d+]/g, ""); if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2); else if (d.startsWith("0")) d = "49" + d.slice(1); return d; }
+function waLink(phone, text) {
+  const num = phone ? waNumber(phone) : "";
+  const web = "https://wa.me/" + num + (text ? "?text=" + encodeURIComponent(text) : "");
+  const pkg = waPref();
+  if (!pkg || !IS_ANDROID) return web;
+  const q = [num ? "phone=" + num : "", text ? "text=" + encodeURIComponent(text) : ""].filter(Boolean).join("&");
+  return "intent://send/?" + q + "#Intent;scheme=whatsapp;package=" + pkg + ";S.browser_fallback_url=" + encodeURIComponent(web) + ";end";
+}
+const waHref = p => waLink(p);
 function viewMehr() {
   const v = [h("h1", null, "Infos")];
   // Team
@@ -891,6 +904,13 @@ function viewMehr() {
   v.push(z ? zeitButton() : h("p", { class: "empty" }, "Für dich ist noch keine Zeiterfassung hinterlegt."));
   if (tools.length) { v.push(h("div", { class: "kicker" }, "Apps & Links")); v.push(h("div", { class: "tiles" }, tools.map(l => tile(l)))); }
   if (isAdmin()) v.push(...adminView());
+  if (IS_ANDROID) {
+    v.push(h("div", { class: "kicker" }, "WhatsApp öffnen mit"));
+    const sel = h("select", { "aria-label": "WhatsApp öffnen mit", onchange: e => { try { localStorage.setItem("syssport-wa", e.target.value); } catch {} toast("Gespeichert – gilt für dieses Handy"); paint(); } },
+      WA_APPS.map(([v2, l]) => h("option", { value: v2 }, l)));
+    sel.value = waPref(); v.push(sel);
+    v.push(h("p", { class: "sub", style: "margin-top:6px" }, "Gilt nur für dieses Handy. Für ein zweites (Dual-)WhatsApp: „Standard“ wählen – dann fragt Android, welches geöffnet werden soll."));
+  }
   v.push(h("div", { class: "kicker" }, "Konto"));
   v.push(h("p", { class: "sub" }, "Angemeldet als " + (state.me ? state.me.email : "")));
   v.push(h("button", { class: "btn", type: "button", style: "margin-top:8px", onclick: async () => { await sb.auth.signOut(); } }, "Abmelden"));
@@ -995,7 +1015,7 @@ function shareCode(name, email, code) {
   const text = "Hallo " + name + "! Dein Zugang zur sysSport Trainer-App:\n" + appUrl + "\nAuf „Erstes Mal hier“ tippen, E-Mail " + email + " und Code " + code + " eingeben und ein Passwort wählen. Danach im Browser-Menü „Zum Startbildschirm hinzufügen“.";
   return h("div", { class: "actions" },
     h("button", { class: "btn small", type: "button", onclick: async () => { try { await navigator.clipboard.writeText(text); toast("Text kopiert"); } catch { toast("Kopieren nicht möglich"); } } }, "Text kopieren"),
-    h("a", { class: "btn small", href: "https://wa.me/?text=" + encodeURIComponent(text), target: "_blank", rel: "noopener" }, "Per WhatsApp senden"));
+    h("a", { class: "btn small", href: waLink(null, text), target: "_blank", rel: "noopener" }, "Per WhatsApp senden"));
 }
 function areaPicker(current, onsave) {
   return h("div", { class: "areas" }, h("div", { class: "lbl" }, "Sieht diese Bereiche:"),
