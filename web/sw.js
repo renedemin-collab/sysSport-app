@@ -1,8 +1,8 @@
 // App shell cache. Data (Supabase) is never cached here.
-const CACHE = "syssport-v16";
+const CACHE = "syssport-v17";
 const SHELL = ["./", "index.html", "vendor/supabase.js",
   "fonts/patua-one-latin-400-normal.woff2", "fonts/outfit-latin-300-normal.woff2", "fonts/outfit-latin-400-normal.woff2",
-  "fonts/outfit-latin-600-normal.woff2", "fonts/outfit-latin-800-normal.woff2", "icons/icon-192.png"];
+  "fonts/outfit-latin-600-normal.woff2", "fonts/outfit-latin-800-normal.woff2", "icons/v2-icon-192.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));

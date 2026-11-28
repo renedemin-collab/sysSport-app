@@ -11,10 +11,13 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-const HA_URL = (Deno.env.get("HA_URL") || "https://fighter-for-personality.de").replace(/\/$/, "");
-const HA_TOKEN = Deno.env.get("HA_TOKEN") || "";
+// Read per request so a newly saved secret is used without redeploying.
+const haUrl = () => (Deno.env.get("HA_URL") || "https://fighter-for-personality.de").replace(/\/$/, "");
+// Secret name is matched case-insensitively (HA_TOKEN, Ha_token, ...).
+const haToken = () => { const env = Deno.env.toObject(); const k = Object.keys(env).find(x => x.toLowerCase() === "ha_token"); return (k ? env[k] : "").trim(); };
 async function ha(path: string, init: RequestInit = {}) {
-  const r = await fetch(HA_URL + path, { ...init, headers: { Authorization: "Bearer " + HA_TOKEN, "Content-Type": "application/json", ...(init.headers || {}) } });
+  const HA_TOKEN = haToken();
+  const r = await fetch(haUrl() + path, { ...init, headers: { Authorization: "Bearer " + HA_TOKEN, "Content-Type": "application/json", ...(init.headers || {}) } });
   const text = await r.text();
   let body: unknown = text; try { body = JSON.parse(text); } catch { /* keep text */ }
   return { ok: r.ok, status: r.status, body };
@@ -41,7 +44,12 @@ Deno.serve(async (req) => {
     if (!p?.active) return json({ error: "Keine Berechtigung" }, 403);
     user = { id: p.id, name: p.name };
   }
-  if (!HA_TOKEN) return json({ error: "HA_TOKEN fehlt", hasToken: false }, 503);
+  if (body.action === "envnames" && isMaint) {
+    // Names only (never values) of custom secrets, to diagnose a misspelled secret name.
+    const names = Object.keys(Deno.env.toObject()).filter(k => !/^(SUPABASE_|SB_|DENO_|PATH$|HOME$|HOSTNAME$)/.test(k));
+    return json({ names });
+  }
+  if (!haToken()) return json({ error: "HA_TOKEN fehlt", hasToken: false }, 503);
 
   if (body.action === "ping") {
     const r = await ha("/api/");
@@ -55,6 +63,27 @@ Deno.serve(async (req) => {
       .filter(s => doms.includes(s.entity_id.split(".")[0]))
       .map(s => ({ id: s.entity_id, state: String(s.state).slice(0, 80), name: s.attributes?.friendly_name || "", options: s.attributes?.options || undefined }));
     return json({ count: list.length, list });
+  }
+  if (body.action === "lovelace" && isMaint) {
+    // Read dashboard configs over the HA websocket API (read-only) to mirror the trainer check exactly.
+    const wsUrl = haUrl().replace(/^http/, "ws") + "/api/websocket";
+    const want = String(body.entity || "");
+    const out = await new Promise<unknown>((resolve) => {
+      const ws = new WebSocket(wsUrl); let id = 1; const pending: Record<number, string> = {}; const res: Record<string, unknown> = {};
+      const timer = setTimeout(() => { try { ws.close(); } catch { /* */ } resolve({ timeout: true, res }); }, 15000);
+      const send = (msg: Record<string, unknown>, tag: string) => { const i = id++; pending[i] = tag; ws.send(JSON.stringify({ id: i, ...msg })); };
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(String(ev.data));
+        if (m.type === "auth_required") ws.send(JSON.stringify({ type: "auth", access_token: haToken() }));
+        else if (m.type === "auth_ok") {
+          if (want) send({ type: "lovelace/config", url_path: want === "default" ? null : want }, "config");
+          else send({ type: "lovelace/dashboards/list" }, "list");
+        } else if (m.type === "auth_invalid") { clearTimeout(timer); ws.close(); resolve({ error: "auth_invalid" }); }
+        else if (m.type === "result") { res[pending[m.id]] = m.success ? m.result : m.error; clearTimeout(timer); ws.close(); resolve(res); }
+      };
+      ws.onerror = () => { clearTimeout(timer); resolve({ error: "ws_error" }); };
+    });
+    return json(out);
   }
   if (body.action === "todo_items" && (isMaint || user)) {
     const ent = String(body.entity || "");
