@@ -676,7 +676,21 @@ function viewCheck() {
     onclick: () => { if (confirm(rb.confirm || (rb.label + " starten?"))) haCall(rb.id, rb.service).then(() => toast(rb.label + " gestartet")); } },
     h("div", { class: "t" }, "🤖 " + rb.label), h("div", { class: "n" }, state.ha.pending[rb.id] ? "startet …" : "Antippen zum Starten")))));
   v.push(h("p", { class: "sub", style: "margin-top:16px" }, "Alles wird direkt in Home Assistant gespeichert – die Feierabend-Warnung arbeitet damit weiter."));
+  if (isAdmin()) v.push(h("div", { class: "box", style: "margin-top:12px" },
+    h("div", { class: "sub" }, "Aufbau aus dem Home-Assistant-Dashboard „Trainer“ übernommen" + (c.syncedAt ? ": " + stamp(null, c.syncedAt).replace(/^jemand, /, "") : "") + " · automatisch stündlich."),
+    h("button", { class: "btn small", type: "button", disabled: !!state.busy.hasync, onclick: syncHaConfig }, state.busy.hasync ? "Übernehme …" : "Jetzt aus Home Assistant übernehmen")));
   return v;
+}
+async function syncHaConfig() {
+  state.busy.hasync = true; paint();
+  try {
+    const j = await haFetch({ action: "sync_config" });
+    const r = await sb.from("app_settings").select("value").eq("key", "ha_config").single();
+    if (r.data) state.settings.ha_config = r.data.value;
+    toast("Übernommen: " + j.tasks + " Aufgaben, " + j.checks + " Prüfungen, " + j.robots + " Roboter");
+    await loadHa(true);
+  } catch (e) { toast("Übernehmen fehlgeschlagen: " + e.message); }
+  state.busy.hasync = false; paint();
 }
 function viewGym() {
   const ks = kurse();

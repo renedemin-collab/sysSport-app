@@ -23,6 +23,71 @@ async function ha(path: string, init: RequestInit = {}) {
   return { ok: r.ok, status: r.status, body };
 }
 type Cfg = { entities?: string[] };
+// Read a dashboard config over the HA websocket API (read-only).
+function lovelaceConfig(urlPath: string | null): Promise<Record<string, unknown>> {
+  const wsUrl = haUrl().replace(/^http/, "ws") + "/api/websocket";
+  return new Promise((resolve) => {
+    const ws = new WebSocket(wsUrl);
+    const timer = setTimeout(() => { try { ws.close(); } catch { /* */ } resolve({ error: "timeout" }); }, 15000);
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data));
+      if (m.type === "auth_required") ws.send(JSON.stringify({ type: "auth", access_token: haToken() }));
+      else if (m.type === "auth_ok") ws.send(JSON.stringify({ id: 1, type: urlPath === "__list__" ? "lovelace/dashboards/list" : "lovelace/config", ...(urlPath === "__list__" ? {} : { url_path: urlPath }) }));
+      else if (m.type === "auth_invalid") { clearTimeout(timer); ws.close(); resolve({ error: "auth_invalid" }); }
+      else if (m.type === "result") { clearTimeout(timer); ws.close(); resolve(m.success ? { result: m.result } : { error: JSON.stringify(m.error) }); }
+    };
+    ws.onerror = () => { clearTimeout(timer); resolve({ error: "ws_error" }); };
+  });
+}
+type Card = Record<string, any>;
+function walk(node: any, out: Card[]) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) { node.forEach(n => walk(n, out)); return; }
+  if (node.type) out.push(node);
+  for (const k of ["sections", "cards", "card"]) if (node[k]) walk(node[k], out);
+}
+const ROBOT_SERVICES = new Set(["script.turn_on", "button.press", "vacuum.start"]);
+/* Build the app's check configuration from the trainer dashboard (view "haupttrainer"). */
+async function buildConfig(prev: Record<string, any>) {
+  const r = await lovelaceConfig(Deno.env.get("HA_DASHBOARD") || "trainer-check");
+  if (r.error) throw new Error("Dashboard nicht lesbar: " + r.error);
+  const views: Card[] = ((r.result as any)?.views) || [];
+  const view = views.find(v => v.path === "haupttrainer") || views.find(v => JSON.stringify(v).includes("trainer_im_dienst"));
+  if (!view) throw new Error("Ansicht Haupttrainer nicht gefunden");
+  const cards: Card[] = []; walk(view, cards);
+  const checks: any[] = [], tasks: any[] = [], robots: any[] = [], hints: any[] = [];
+  let dienst = "", done = "", fensterHinweis = "";
+  for (const c of cards) {
+    const content = typeof c.content === "string" ? c.content : "";
+    const chk = content.match(/states\('(sensor\.check_[a-z0-9_]+)'\)/);
+    if (c.type === "markdown" && chk) {
+      const lab = content.match(/##\s*🟢\s*([^\n{]+)/);
+      checks.push({ id: chk[1], label: (lab ? lab[1] : chk[1]).trim() }); continue;
+    }
+    const dn = content.match(/is_state\('(binary_sensor\.feierabend_[a-z0-9_]+)'/);
+    if (c.type === "markdown" && dn) { done = dn[1]; continue; }
+    if (c.type === "markdown" && /^\s*🪟/.test(content)) { fensterHinweis = content.replace(/\*\*/g, "").replace(/^\s*🪟\s*/, "").trim(); continue; }
+    if (c.type === "markdown" && Array.isArray(c.visibility) && c.visibility[0]?.entity?.startsWith("binary_sensor.") && c.visibility[0]?.state === "on") {
+      hints.push({ id: c.visibility[0].entity, text: content.replace(/^#+\s*/, "").trim() }); continue;
+    }
+    const ta = c.tap_action || {};
+    if (c.entity === "input_select.trainer_im_dienst" || (c.type === "tile" && /dienst/i.test(c.name || "") && String(c.entity || "").startsWith("input_select."))) { dienst = c.entity; continue; }
+    if (String(c.entity || "").startsWith("input_select.") && /select_next|select_option/.test(ta.perform_action || "")) {
+      if (!tasks.some(t => t.id === c.entity)) tasks.push({ id: c.entity, label: c.name || c.entity }); continue;
+    }
+    if (ROBOT_SERVICES.has(ta.perform_action) && ta.target?.entity_id) {
+      const id = Array.isArray(ta.target.entity_id) ? ta.target.entity_id[0] : ta.target.entity_id;
+      robots.push({ id, label: c.name || id, service: ta.perform_action, confirm: ta.confirmation?.text || "" });
+    }
+  }
+  if (!dienst || !tasks.length) throw new Error("Aufgaben oder Dienst-Auswahl im Dashboard nicht gefunden");
+  // Robot water/mop hints come from a template card; keep the ones configured before and add dashboard hints.
+  const keep = (prev.hints || []).filter((h: any) => !hints.some(x => x.id === h.id));
+  const allHints = [...keep, ...hints];
+  const entities = [...new Set([dienst, done, ...checks.map(x => x.id), ...tasks.map(x => x.id), ...robots.map(x => x.id), ...allHints.map((x: any) => x.id)].filter(Boolean))];
+  return { dienst, done, checks, fensterHinweis, tasks, hints: allHints, robots, entities, syncedAt: new Date().toISOString() };
+}
+
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -65,25 +130,7 @@ Deno.serve(async (req) => {
     return json({ count: list.length, list });
   }
   if (body.action === "lovelace" && isMaint) {
-    // Read dashboard configs over the HA websocket API (read-only) to mirror the trainer check exactly.
-    const wsUrl = haUrl().replace(/^http/, "ws") + "/api/websocket";
-    const want = String(body.entity || "");
-    const out = await new Promise<unknown>((resolve) => {
-      const ws = new WebSocket(wsUrl); let id = 1; const pending: Record<number, string> = {}; const res: Record<string, unknown> = {};
-      const timer = setTimeout(() => { try { ws.close(); } catch { /* */ } resolve({ timeout: true, res }); }, 15000);
-      const send = (msg: Record<string, unknown>, tag: string) => { const i = id++; pending[i] = tag; ws.send(JSON.stringify({ id: i, ...msg })); };
-      ws.onmessage = (ev) => {
-        const m = JSON.parse(String(ev.data));
-        if (m.type === "auth_required") ws.send(JSON.stringify({ type: "auth", access_token: haToken() }));
-        else if (m.type === "auth_ok") {
-          if (want) send({ type: "lovelace/config", url_path: want === "default" ? null : want }, "config");
-          else send({ type: "lovelace/dashboards/list" }, "list");
-        } else if (m.type === "auth_invalid") { clearTimeout(timer); ws.close(); resolve({ error: "auth_invalid" }); }
-        else if (m.type === "result") { res[pending[m.id]] = m.success ? m.result : m.error; clearTimeout(timer); ws.close(); resolve(res); }
-      };
-      ws.onerror = () => { clearTimeout(timer); resolve({ error: "ws_error" }); };
-    });
-    return json(out);
+    return json(await lovelaceConfig(body.entity ? (body.entity === "default" ? null : String(body.entity)) : "__list__"));
   }
   if (body.action === "todo_items" && (isMaint || user)) {
     const ent = String(body.entity || "");
@@ -91,6 +138,19 @@ Deno.serve(async (req) => {
     return json(r.ok ? r.body : { error: "HA " + r.status, body: String(r.body).slice(0, 300) }, r.ok ? 200 : 502);
   }
 
+  if (body.action === "sync_config") {
+    if (!isMaint) {
+      const { data: me } = await svc.from("profiles").select("role, active").eq("id", user!.id).maybeSingle();
+      if (!me || me.role !== "admin") return json({ error: "Keine Berechtigung" }, 403);
+    }
+    const { data: row } = await svc.from("app_settings").select("value").eq("key", "ha_config").maybeSingle();
+    let prev: Record<string, any> = {}; try { prev = JSON.parse(row?.value || "{}"); } catch { /* */ }
+    try {
+      const next = await buildConfig(prev);
+      await svc.from("app_settings").upsert({ key: "ha_config", value: JSON.stringify(next) });
+      return json({ ok: true, tasks: next.tasks.length, checks: next.checks.length, robots: next.robots.length, hints: next.hints.length });
+    } catch (e) { return json({ error: String((e as Error).message || e) }, 502); }
+  }
   // App actions: restricted to the configured allowlist
   const { data: cfgRow } = await svc.from("app_settings").select("value").eq("key", "ha_config").maybeSingle();
   let cfg: Cfg = {}; try { cfg = JSON.parse(cfgRow?.value || "{}"); } catch { /* none */ }
