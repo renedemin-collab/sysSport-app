@@ -26,7 +26,7 @@ const ZE = { timetrack: "Timetrack", crewmaster: "Crewmeister" };
 const state = {
   authDraft: null, session: null, me: null, route: "heute", authMode: "login", authBusy: false, authMsg: null,
   snaps: {}, links: [], docs: [], settings: {}, loading: true, err: null,
-  team: [], infos: [], att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
+  team: [], infos: [], colors: [], prep: {}, colorOpen: null, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
   admin: { profiles: [], invites: [], loaded: false, lastCode: null }, confirmDel: null, busy: {}
 };
 
@@ -164,7 +164,7 @@ const snapTime = k => state.snaps[k] ? Date.parse(state.snaps[k].updated_at) : 0
 /* ---------- data loading ---------- */
 async function loadAll() {
   state.loading = true; state.err = null; paint();
-  const [me, snaps, links, docs, settings, team, infos, att] = await Promise.all([
+  const [me, snaps, links, docs, settings, team, infos, att, colors, prep] = await Promise.all([
     sb.from("profiles").select("*").eq("id", state.session.user.id).maybeSingle(),
     sb.from("snapshots").select("kind, data, updated_at"),
     sb.from("links").select("*").order("sort").order("title"),
@@ -172,11 +172,13 @@ async function loadAll() {
     sb.from("app_settings").select("*"),
     sb.from("team_contacts").select("*").order("sort").order("name"),
     sb.from("info_items").select("*").order("sort").order("label"),
-    sb.from("attendance").select("*").gte("s", Date.now() - 21 * 864e5).order("s", { ascending: false }).limit(300)
+    sb.from("attendance").select("*").gte("s", Date.now() - 21 * 864e5).order("s", { ascending: false }).limit(300),
+    sb.from("label_colors").select("*").order("sort").order("name"),
+    sb.from("workshop_prep").select("*").gte("s", Date.now() - 7 * 864e5).limit(500)
   ]);
   state.me = me.data || null;
   if (!state.me || !state.me.active) { state.loading = false; paint(); return; }
-  const firstErr = [snaps, links, docs, settings, team, infos, att].find(r => r.error);
+  const firstErr = [snaps, links, docs, settings, team, infos, att, colors, prep].find(r => r.error);
   if (firstErr) state.err = "Daten konnten nicht geladen werden (" + firstErr.error.message + ").";
   state.snaps = Object.fromEntries((snaps.data || []).map(r => [r.kind, r]));
   state.links = links.data || [];
@@ -184,6 +186,8 @@ async function loadAll() {
   state.settings = Object.fromEntries((settings.data || []).map(r => [r.key, r.value]));
   state.team = team.data || []; state.infos = infos.data || [];
   state.att = Object.fromEntries((att.data || []).map(r => [r.event_id, r]));
+  state.colors = colors.data || [];
+  state.prep = Object.fromEntries((prep.data || []).map(r => [r.event_id, r]));
   state.loading = false; paint();
   if (isAdmin() && state.route === "mehr") loadAdmin();
 }
@@ -473,6 +477,39 @@ function dealDetails(d, showName) {
     d.contacts.length ? h("div", { class: "cps" }, h("div", { class: "lbl" }, d.contacts.length > 1 ? "Ansprechpartner" : "Ansprechpartner"), d.contacts.map(contactLine)) : null,
     d.note ? h("div", { class: "wsnote" }, d.note) : null);
 }
+/* ---------- workshop preparation: material packed + label colour ---------- */
+const WORKSHOP_HINT = /boxcoaching|inner\s*warrio|i\.\s*w\.|\biw\b|schule|\b(ms|gs|bs|sfz)\b|workshop|projekt/i;
+const stamp = (name, at) => (name || "jemand") + ", " + (dayKey(Date.parse(at)) === todayKey() ? "heute" : fDay.format(new Date(at))) + " " + fTime.format(new Date(at));
+async function savePrep(w, patch) {
+  const cur = state.prep[w.id] || {};
+  const row = { event_id: w.id, title: w.title, s: w.s, packed: !!cur.packed, packed_by_name: cur.packed_by_name || null, packed_at: cur.packed_at || null,
+    color_id: cur.color_id || null, color_by_name: cur.color_by_name || null, color_at: cur.color_at || null, ...patch };
+  state.prep[w.id] = row; paint();
+  const r = await sb.from("workshop_prep").upsert(row).select().single();
+  if (r.error) { state.prep[w.id] = cur.event_id ? cur : undefined; if (!cur.event_id) delete state.prep[w.id]; toast("Speichern nicht möglich"); paint(); return; }
+  state.prep[w.id] = r.data; paint();
+}
+function prepBox(w) {
+  const p = state.prep[w.id] || {};
+  const now = new Date().toISOString(), me = state.me.name;
+  const col = state.colors.find(c => c.id === p.color_id);
+  const open = state.colorOpen === w.id;
+  return h("div", { class: "prep" },
+    h("button", { class: "person tog", type: "button", "aria-pressed": p.packed ? "true" : "false",
+      onclick: () => savePrep(w, p.packed ? { packed: false, packed_by_name: me, packed_at: now } : { packed: true, packed_by_name: me, packed_at: now }) },
+      h("span", { class: "mark" + (p.packed ? " yes" : "") }, p.packed ? "✓" : ""),
+      h("span", { class: "nm" }, "Material gepackt", p.packed_at ? h("small", { class: "stamp" }, (p.packed ? "abgehakt von " : "zurückgesetzt von ") + stamp(p.packed_by_name, p.packed_at)) : null)),
+    h("button", { class: "colorrow", type: "button", "aria-expanded": open ? "true" : "false", onclick: () => { state.colorOpen = open ? null : w.id; paint(); } },
+      h("span", { class: "swatch" + (col ? "" : " none"), style: col ? "background:" + col.hex : null }),
+      h("span", { class: "nm" }, "Label-Farbe: " + (col ? col.name : "noch nicht gewählt"),
+        p.color_at ? h("small", { class: "stamp" }, "gewählt von " + stamp(p.color_by_name, p.color_at)) : null),
+      h("span", { class: "sub" }, open ? "▲" : "▼")),
+    open ? h("div", { class: "swatches" },
+      state.colors.length ? state.colors.map(c => h("button", { type: "button", class: "sw" + (c.id === p.color_id ? " on" : ""), title: c.name, "aria-label": c.name, "aria-pressed": c.id === p.color_id ? "true" : "false",
+        onclick: () => { state.colorOpen = null; savePrep(w, { color_id: c.id, color_by_name: me, color_at: now }); } },
+        h("span", { class: "swatch", style: "background:" + c.hex }), h("span", null, c.name))) : h("p", { class: "sub" }, "Noch keine Farben hinterlegt."),
+      p.color_id ? h("button", { type: "button", class: "sw", onclick: () => { state.colorOpen = null; savePrep(w, { color_id: null, color_by_name: me, color_at: now }); } }, h("span", { class: "swatch none" }), h("span", null, "Keine")) : null) : null);
+}
 function dealFacts(d) {
   return [d.cls ? klasseText(d.cls) : "", d.tn ? d.tn + (/^\d+$/.test(d.tn.trim()) ? " Teilnehmer" : "") : ""].filter(Boolean).join(" · ");
 }
@@ -483,6 +520,7 @@ function wsCard(w) {
     h("div", { class: "time" }, w.allDay ? h("small", { style: "margin:0" }, "Ganztags") : time, h("small", null, keyLabel(dayKey(w.s)))),
     h("div", { class: "ttl" }, w.title),
     ms.map(d => dealDetails(d, ms.length > 1)),
+    ms.length || WORKSHOP_HINT.test(w.title) ? prepBox(w) : null,
     w.loc ? h("div", { class: "loc" }, h("a", { href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(w.loc), target: "_blank", rel: "noopener" }, w.loc)) : null,
     w.team.length ? h("div", { class: "team" }, w.team.map(n => h("span", null, n))) : null);
 }
@@ -890,6 +928,24 @@ function adminView() {
     h("a", { class: "doc", href: safeUrl(l.url), target: "_blank", rel: "noopener" }, h("span", { class: "ic" }, l.cat === "ha" ? "HA" : "LINK"), h("div", { class: "body" }, h("div", { class: "t" }, l.title), h("div", { class: "n" }, l.url))),
     h("button", { class: "del", type: "button", "aria-label": l.title + " löschen", onclick: async () => {
       const r = await sb.from("links").delete().eq("id", l.id); if (r.error) toast("Löschen nicht möglich"); else { state.links = state.links.filter(x => x.id !== l.id); paint(); } } }, "✕")))));
+  // Label colours for workshop material
+  const cf = h("form", { class: "box" }, h("div", { class: "kicker", style: "margin:0" }, "Label-Farben für Workshop-Material"),
+    state.colors.length ? h("div", { class: "list" }, state.colors.map(c => h("div", { class: "docrow" },
+      h("div", { class: "doc" }, h("span", { class: "swatch", style: "background:" + c.hex }), h("div", { class: "body" }, h("div", { class: "t" }, c.name), h("div", { class: "n" }, c.hex))),
+      h("button", { class: "del", type: "button", "aria-label": c.name + " löschen", onclick: async () => {
+        const r = await sb.from("label_colors").delete().eq("id", c.id); if (r.error) toast("Löschen nicht möglich"); else { state.colors = state.colors.filter(x => x.id !== c.id); paint(); } } }, "✕")))) : null,
+    h("div", { class: "row" }, h("input", { type: "text", name: "cname", placeholder: "Name, z. B. Türkis", maxlength: 30, required: true }),
+      h("input", { type: "color", name: "chex", value: "#00A3A3", "aria-label": "Farbe", style: "min-width:60px;flex:none;height:44px" })),
+    h("button", { class: "btn cta", type: "submit" }, "Farbe hinzufügen"));
+  cf.addEventListener("submit", async e => {
+    e.preventDefault();
+    const name = cf.elements["cname"].value.trim(), hex = cf.elements["chex"].value.toUpperCase();
+    if (!name || !/^#[0-9A-F]{6}$/.test(hex)) return;
+    const r = await sb.from("label_colors").insert({ name, hex, sort: 100 + state.colors.length }).select().single();
+    if (r.error) { toast("Speichern nicht möglich"); return; }
+    state.colors.push(r.data); toast("Farbe hinzugefügt"); paint();
+  });
+  v.push(cf);
   const st = ["kurse", "probe", "schulen", "deals", "contacts"].map(k => (({ kurse: "Virtuagym", probe: "Probeschüler", schulen: "Kalender Schulen", deals: "Schul-Aufträge", contacts: "Ansprechpartner" })[k]) + ": " + (state.snaps[k] ? ago(snapTime(k)) : "noch nie"));
   v.push(h("div", { class: "kicker" }, "Abgleich (Make)"), h("p", { class: "sub" }, st.join(" · ")), syncButton());
   return v;
