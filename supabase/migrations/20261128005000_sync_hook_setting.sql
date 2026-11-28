@@ -1,0 +1,3 @@
+-- Make webhook that starts the HubSpot school sync (admin button in the app).
+-- Stored in the database, not in this public repository.
+-- insert into public.app_settings(key, value) values ('sync_hook_url', '<Make webhook URL>');

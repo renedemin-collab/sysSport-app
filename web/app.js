@@ -521,9 +521,23 @@ function viewGym() {
   v.push(h("p", { class: "sub", style: "margin-top:16px" }, "Stand Virtuagym: " + ago(snapTime("kurse")) + ". Tippen zeigt die Teilnehmer."));
   return v;
 }
+/* Admin: start the HubSpot school sync right away (Make webhook; URL lives in app_settings, not in the public code). */
+async function syncHubspotNow() {
+  const url = safeUrl(state.settings.sync_hook_url);
+  if (!url || state.busy.sync) return;
+  state.busy.sync = true; paint();
+  try { await fetch(url, { method: "POST", mode: "no-cors", body: JSON.stringify({ source: "app" }) }); toast("Abgleich läuft – neue Daten in ca. 20 Sekunden"); }
+  catch { toast("Abgleich konnte nicht gestartet werden"); state.busy.sync = false; paint(); return; }
+  setTimeout(async () => { state.busy.sync = false; await loadAll(); toast("Schul-Daten aktualisiert"); }, 20000);
+}
+function syncButton() {
+  if (!isAdmin() || !safeUrl(state.settings.sync_hook_url)) return null;
+  return h("button", { class: "btn small", type: "button", disabled: !!state.busy.sync, onclick: syncHubspotNow }, state.busy.sync ? "Abgleich läuft …" : "HubSpot jetzt abgleichen");
+}
 function viewSchulen() {
   const ws = schulTermine(), ds = deals();
   const v = [h("h1", null, "Kurse an Schulen")];
+  const sb0 = syncButton(); if (sb0) v.push(h("div", { class: "actions", style: "margin-top:10px" }, sb0));
   if (!ws && !ds) return v.concat(noData("Kalender/HubSpot"));
   const now = Date.now();
   const list = (ws || []).filter(w => w.e > now - 12 * 3600e3);
@@ -813,8 +827,8 @@ function adminView() {
     h("a", { class: "doc", href: safeUrl(l.url), target: "_blank", rel: "noopener" }, h("span", { class: "ic" }, l.cat === "ha" ? "HA" : "LINK"), h("div", { class: "body" }, h("div", { class: "t" }, l.title), h("div", { class: "n" }, l.url))),
     h("button", { class: "del", type: "button", "aria-label": l.title + " löschen", onclick: async () => {
       const r = await sb.from("links").delete().eq("id", l.id); if (r.error) toast("Löschen nicht möglich"); else { state.links = state.links.filter(x => x.id !== l.id); paint(); } } }, "✕")))));
-  const st = ["kurse", "probe", "schulen", "deals"].map(k => (({ kurse: "Virtuagym", probe: "Probeschüler", schulen: "Kalender Schulen", deals: "Schul-Aufträge" })[k]) + ": " + (state.snaps[k] ? ago(snapTime(k)) : "noch nie"));
-  v.push(h("div", { class: "kicker" }, "Abgleich (Make)"), h("p", { class: "sub" }, st.join(" · ")));
+  const st = ["kurse", "probe", "schulen", "deals", "contacts"].map(k => (({ kurse: "Virtuagym", probe: "Probeschüler", schulen: "Kalender Schulen", deals: "Schul-Aufträge", contacts: "Ansprechpartner" })[k]) + ": " + (state.snaps[k] ? ago(snapTime(k)) : "noch nie"));
+  v.push(h("div", { class: "kicker" }, "Abgleich (Make)"), h("p", { class: "sub" }, st.join(" · ")), syncButton());
   return v;
 }
 
