@@ -279,6 +279,33 @@ function peopleList(ev) {
   return ppl;
 }
 
+/* ---------- Virtuagym member list (snapshot "mitglieder": lines "id<TAB>name<TAB>active", daily from Make) ---------- */
+const NOT_A_PERSON = /^(boxen\b|bjj\b|laufkundschaft|out of the boxcoaching|test\b|testingtom|thomas tester|sabine testung|fred vom jupiter)|\btest\b/i;
+let membersCache = { t: 0, list: [] };
+function members() {
+  const s = state.snaps.mitglieder; if (!s) return [];
+  const t = snapTime("mitglieder"); if (membersCache.t === t) return membersCache.list;
+  const j = parseMaybe(s.data) || {};
+  const seen = new Map();
+  for (const line of String(j.text || "").split("\n")) {
+    const [id, name, active] = line.split("\t");
+    const n = String(name || "").replace(/\s+/g, " ").trim();
+    if (!id || !n || active !== "true" || n.length > 60 || NOT_A_PERSON.test(n)) continue;
+    seen.set(id, n);
+  }
+  membersCache = { t, list: [...seen].map(([id, n]) => ({ id, n, f: fold(n) })).sort((a, b) => a.n.localeCompare(b.n, "de")) };
+  return membersCache.list;
+}
+const fold = x => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss");
+function matchMembers(q, taken) {
+  const toks = fold(q).split(/\s+/).filter(Boolean);
+  if (!toks.length) return [];
+  const out = [];
+  for (const m of members()) if (toks.every(t => m.f.includes(t)) && !taken.has(m.f)) { out.push(m); if (out.length >= 6) break; }
+  return out;
+}
+const extraName = x => typeof x === "string" ? x : (x && x.n) || "";
+
 /* ---------- attendance for trainers without Virtuagym ---------- */
 // Today's classes, from 30 min before start, as long as Virtuagym itself is not confirmed.
 const canMark = ev => !ev.conf && dayKey(ev.s) === todayKey() && Date.now() >= ev.s - 30 * 60000;
@@ -296,7 +323,9 @@ function attSummary(a) {
   const yes = (a.people || []).filter(p => p.p).map(p => p.n), no = (a.people || []).filter(p => !p.p).map(p => p.n);
   if (yes.length) out.push(h("div", { class: "namelist" }, h("b", null, "Da"), yes.join(", ")));
   if (no.length) out.push(h("div", { class: "namelist" }, h("b", null, "Nicht da"), no.join(", ")));
-  if ((a.extra || []).length) out.push(h("div", { class: "namelist" }, h("b", null, "Zusätzlich"), a.extra.join(", ")));
+  const ex = (a.extra || []), known = ex.filter(x => x && x.id).map(extraName), fresh = ex.filter(x => !(x && x.id)).map(extraName);
+  if (known.length) out.push(h("div", { class: "namelist" }, h("b", null, "Nachgetragen"), known.join(", ")));
+  if (fresh.length) out.push(h("div", { class: "namelist" }, h("b", null, "Neu, nicht in Virtuagym"), fresh.join(", ")));
   return out;
 }
 function attBox(ev) {
@@ -315,14 +344,24 @@ function attBox(ev) {
   ev.people.forEach((p, i) => box.append(h("button", { class: "person tog", type: "button", "aria-pressed": d.marks[i] ? "true" : "false",
     onclick: () => { d.marks[i] = !d.marks[i]; paint(); } },
     h("span", { class: "mark" + (d.marks[i] ? " yes" : "") }, d.marks[i] ? "✓" : ""), h("span", { class: "nm" }, p.n || "–"), p.g ? h("span", { class: "tag" }, "Probe") : null)));
-  d.extra.forEach((n, i) => box.append(h("div", { class: "person" }, h("span", { class: "mark yes" }, "✓"), h("span", { class: "nm" }, n), h("span", { class: "tag" }, "zusätzlich"),
-    h("button", { class: "x", type: "button", "aria-label": n + " entfernen", onclick: () => { d.extra.splice(i, 1); paint(); } }, "✕"))));
+  d.extra.forEach((x, i) => box.append(h("div", { class: "person" }, h("span", { class: "mark yes" }, "✓"), h("span", { class: "nm" }, extraName(x)),
+    h("span", { class: "tag" }, x && x.id ? "nachgetragen" : "neu"),
+    h("button", { class: "x", type: "button", "aria-label": extraName(x) + " entfernen", onclick: () => { d.extra.splice(i, 1); paint(); } }, "✕"))));
   const inpId = "pick-" + ev.id;
-  const inp = h("input", { type: "text", id: inpId, value: state.attPick[ev.id] || "", placeholder: "Nicht angemeldet? Name eintragen", maxlength: 60, autocomplete: "off" });
-  inp.addEventListener("input", e => { state.attPick[ev.id] = e.target.value; });
-  const add = () => { const n = (state.attPick[ev.id] || "").trim().replace(/\s+/g, " "); if (!n) return; d.extra.push(n); state.attPick[ev.id] = ""; paintKeepFocus(inpId); };
-  inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
-  box.append(h("div", { class: "attbar" }, inp, h("button", { class: "btn small", type: "button", onclick: add }, "Hinzufügen")));
+  const q = state.attPick[ev.id] || "";
+  const hasList = members().length > 0;
+  const inp = h("input", { type: "search", id: inpId, value: q, placeholder: hasList ? "Teilnehmer nachtragen – Name suchen" : "Teilnehmer nachtragen – Name eingeben", maxlength: 60, autocomplete: "off", "aria-label": "Teilnehmer nachtragen" });
+  const taken = new Set([...ev.people.map(p => fold(p.n)), ...d.extra.map(x => fold(extraName(x)))]);
+  const addOne = (n, id) => { n = String(n || "").trim().replace(/\s+/g, " "); if (!n) return; d.extra.push({ n, id: id || null }); state.attPick[ev.id] = ""; paintKeepFocus(inpId); };
+  inp.addEventListener("input", e => { state.attPick[ev.id] = e.target.value; paintKeepFocus(inpId); });
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); const m = matchMembers(state.attPick[ev.id] || "", taken); if (m.length === 1) addOne(m[0].n, m[0].id); } });
+  box.append(h("div", { class: "attbar" }, inp));
+  if (q.trim()) {
+    const m = matchMembers(q, taken);
+    box.append(h("div", { class: "sugg", role: "listbox", "aria-label": "Vorschläge aus Virtuagym" },
+      m.map(k => h("button", { type: "button", role: "option", onclick: () => addOne(k.n, k.id) }, k.n)),
+      h("button", { type: "button", onclick: () => addOne(q, null) }, "„" + q.trim() + "“ als neue Person", h("small", null, "nicht in Virtuagym"))));
+  } else if (!hasList) box.append(h("div", { class: "sub", style: "margin-top:4px" }, "Mitgliederliste noch nicht geladen – Namen werden frei übernommen."));
   const n = d.marks.filter(Boolean).length + d.extra.length;
   box.append(h("div", { class: "actions", style: "margin-top:10px" },
     h("button", { class: "btn cta", type: "button", disabled: !!state.saving[ev.id], onclick: () => confirmAtt(ev) }, state.saving[ev.id] ? "Speichere …" : "Anwesenheit bestätigen (" + n + ")"),
@@ -333,7 +372,7 @@ async function confirmAtt(ev) {
   const d = draftFor(ev);
   state.saving[ev.id] = true; paint();
   const row = { event_id: ev.id, name: ev.name, s: ev.s, e: ev.e, trainer: ev.trainer || ev.variant || null,
-    people: ev.people.map((p, i) => ({ n: p.n, g: !!p.g, p: !!d.marks[i] })), extra: d.extra.slice(0, 40),
+    people: ev.people.map((p, i) => ({ n: p.n, g: !!p.g, p: !!d.marks[i] })), extra: d.extra.slice(0, 40).map(x => typeof x === "string" ? { n: x, id: null } : { n: x.n, id: x.id || null }),
     confirmed_by: state.me.id, confirmed_by_name: state.me.name, confirmed_at: new Date().toISOString(), done: false };
   const r = await sb.from("attendance").upsert(row).select().single();
   state.saving[ev.id] = false;

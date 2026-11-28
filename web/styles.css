@@ -184,3 +184,7 @@ nav.tabs .badge{position:absolute;top:4px;left:calc(50% + 8px);min-width:18px;he
 .lead .deal{margin-top:0}
 .zeit{margin-top:16px;display:flex;flex-direction:column;gap:6px}
 .zeitweb{text-align:center;text-decoration:underline}
+.sugg{display:flex;flex-direction:column;border:1px solid var(--line);margin-top:4px}
+.sugg button{background:none;border:0;border-bottom:1px solid var(--line);color:inherit;text-align:left;padding:10px 12px;min-height:44px;font-size:15px}
+.sugg button:last-child{border-bottom:0}
+.sugg button small{color:var(--muted);margin-left:6px;font-size:12px}
