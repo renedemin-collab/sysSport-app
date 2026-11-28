@@ -214,3 +214,9 @@ button.lead.task.done{opacity:.75}
 .tile.robot{border:0;color:inherit;text-align:left;font:inherit}
 .task .mark{width:24px;height:24px;flex:none;display:grid;place-items:center;border:1px solid var(--line);font-size:13px;font-weight:800}
 .task .mark.yes{background:#2ecc59;color:#000;border-color:#2ecc59}
+.areas{margin-top:6px}
+.areas .lbl{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.chkrow{display:flex;flex-wrap:wrap;gap:4px 14px}
+.putz.skip{opacity:.55}
+.putz.skip .mark{border-style:dashed}
+nav.tabs a{font-size:9.5px}

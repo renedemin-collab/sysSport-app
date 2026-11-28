@@ -47,11 +47,40 @@ function walk(node: any, out: Card[]) {
   for (const k of ["sections", "cards", "card"]) if (node[k]) walk(node[k], out);
 }
 const ROBOT_SERVICES = new Set(["script.turn_on", "button.press", "vacuum.start"]);
-/* Build the app's check configuration from the trainer dashboard (view "haupttrainer"). */
-async function buildConfig(prev: Record<string, any>) {
+async function dashboardViews(): Promise<Card[]> {
   const r = await lovelaceConfig(Deno.env.get("HA_DASHBOARD") || "trainer-check");
   if (r.error) throw new Error("Dashboard nicht lesbar: " + r.error);
-  const views: Card[] = ((r.result as any)?.views) || [];
+  return ((r.result as any)?.views) || [];
+}
+/* Cleaning lists from the trainer dashboard (view "putzen"): heading cards start a section, tiles are items. */
+function buildPutz(views: Card[]) {
+  const view = views.find(v => v.path === "putzen");
+  if (!view) throw new Error("Ansicht Putzen nicht gefunden");
+  const cards: Card[] = []; walk(view, cards);
+  const sections: { title: string; items: string[] }[] = [];
+  let dienst = "", reset: any = null, hint: any = null;
+  for (const c of cards) {
+    const ta = c.tap_action || {};
+    if (c.type === "heading" && c.heading) { sections.push({ title: String(c.heading), items: [] }); continue; }
+    if (c.type === "tile" && c.entity === "input_select.trainer_im_dienst") { dienst = c.entity; continue; }
+    if (String(c.entity || "").startsWith("input_button.") && ta.perform_action === "input_button.press") {
+      reset = { id: c.entity, label: c.name || c.entity, confirm: ta.confirmation?.text || "" }; continue;
+    }
+    if (c.type === "markdown" && Array.isArray(c.visibility) && c.visibility[0]?.entity === "binary_sensor.desinfektion_lauft") {
+      hint = { id: c.visibility[0].entity, text: String(c.content || "").replace(/^#+\s*/, "").trim() }; continue;
+    }
+    if (String(c.entity || "").startsWith("input_select.") && /select_next|select_option/.test(ta.perform_action || "") && sections.length) {
+      const sec = sections[sections.length - 1];
+      if (!sec.items.includes(c.entity)) sec.items.push(c.entity);
+    }
+  }
+  const secs = sections.filter(x => x.items.length);
+  if (!secs.length) throw new Error("Keine Putz-Listen gefunden");
+  const entities = [...new Set([dienst, reset?.id, hint?.id, ...secs.flatMap(x => x.items)].filter(Boolean))];
+  return { dienst, reset, hint, sections: secs, entities, syncedAt: new Date().toISOString() };
+}
+/* Build the app's check configuration from the trainer dashboard (view "haupttrainer"). */
+async function buildConfig(prev: Record<string, any>, views: Card[]) {
   const view = views.find(v => v.path === "haupttrainer") || views.find(v => JSON.stringify(v).includes("trainer_im_dienst"));
   if (!view) throw new Error("Ansicht Haupttrainer nicht gefunden");
   const cards: Card[] = []; walk(view, cards);
@@ -146,18 +175,39 @@ Deno.serve(async (req) => {
     const { data: row } = await svc.from("app_settings").select("value").eq("key", "ha_config").maybeSingle();
     let prev: Record<string, any> = {}; try { prev = JSON.parse(row?.value || "{}"); } catch { /* */ }
     try {
-      const next = await buildConfig(prev);
+      const views = await dashboardViews();
+      const next = await buildConfig(prev, views);
       await svc.from("app_settings").upsert({ key: "ha_config", value: JSON.stringify(next) });
-      return json({ ok: true, tasks: next.tasks.length, checks: next.checks.length, robots: next.robots.length, hints: next.hints.length });
+      let putzInfo = "";
+      try { const putz = buildPutz(views); await svc.from("app_settings").upsert({ key: "ha_putz", value: JSON.stringify(putz) }); putzInfo = putz.sections.length + " Listen"; }
+      catch (e) { putzInfo = "Putzen: " + (e as Error).message; }
+      return json({ ok: true, tasks: next.tasks.length, checks: next.checks.length, robots: next.robots.length, hints: next.hints.length, putz: putzInfo });
     } catch (e) { return json({ error: String((e as Error).message || e) }, 502); }
   }
-  // App actions: restricted to the configured allowlist
-  const { data: cfgRow } = await svc.from("app_settings").select("value").eq("key", "ha_config").maybeSingle();
-  let cfg: Cfg = {}; try { cfg = JSON.parse(cfgRow?.value || "{}"); } catch { /* none */ }
-  const allowed = new Set(cfg.entities || []);
+  // App actions: restricted to the entities of the areas this user may see (check / putzen)
+  const { data: rows } = await svc.from("app_settings").select("key, value").in("key", ["ha_config", "ha_putz"]);
+  const parse = (k: string): Cfg => { try { return JSON.parse((rows || []).find(r => r.key === k)?.value || "{}"); } catch { return {}; } };
+  let areas: string[] = [], admin = isMaint;
+  if (user) { const { data: pr } = await svc.from("profiles").select("role, areas").eq("id", user.id).maybeSingle(); areas = pr?.areas || []; admin = pr?.role === "admin"; }
+  const allowed = new Set<string>([
+    ...((admin || areas.includes("check")) ? (parse("ha_config").entities || []) : []),
+    ...((admin || areas.includes("putzen")) ? (parse("ha_putz").entities || []) : []),
+  ]);
+  if (body.action === "states" && body.entity === "putzen") {
+    // only the cleaning list entities
+    const ids = (parse("ha_putz").entities || []).filter(id => allowed.has(id));
+    const out: Record<string, unknown> = {};
+    await Promise.all(ids.map(async (id) => {
+      const r = await ha("/api/states/" + encodeURIComponent(id));
+      if (r.ok) { const s = r.body as { state: string; attributes: Record<string, unknown>; last_changed: string };
+        out[id] = { state: s.state, attrs: { friendly_name: s.attributes?.friendly_name, options: s.attributes?.options }, changed: s.last_changed }; }
+    }));
+    return json({ states: out });
+  }
   if (body.action === "states") {
     const out: Record<string, unknown> = {};
-    await Promise.all([...allowed].map(async (id) => {
+    const ids = (parse("ha_config").entities || []).filter(id => allowed.has(id));
+    await Promise.all(ids.map(async (id) => {
       const r = await ha("/api/states/" + encodeURIComponent(id));
       if (r.ok) { const s = r.body as { state: string; attributes: Record<string, unknown>; last_changed: string };
         out[id] = { state: s.state, attrs: s.attributes, changed: s.last_changed }; }

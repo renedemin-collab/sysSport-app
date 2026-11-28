@@ -26,7 +26,7 @@ const ZE = { timetrack: "Timetrack", crewmaster: "Crewmeister" };
 const state = {
   authDraft: null, session: null, me: null, route: "heute", authMode: "login", authBusy: false, authMsg: null,
   snaps: {}, links: [], docs: [], settings: {}, loading: true, err: null,
-  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
+  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, putz: { states: null, loading: false, err: null, at: 0, pending: {} }, gymTab: "check", att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
   admin: { profiles: [], invites: [], loaded: false, lastCode: null }, confirmDel: null, busy: {}
 };
 
@@ -64,6 +64,10 @@ const safeUrl = u => typeof u === "string" && /^https:\/\//i.test(u.trim()) ? u.
 const realAdmin = () => !!(state.me && state.me.role === "admin" && state.me.active);
 // In "Ansicht als Trainer" the admin sees exactly what trainers see (the database still knows the real role).
 const isAdmin = () => realAdmin() && !state.preview;
+/* App areas a trainer may see; set per trainer by the admin. Admins see everything (except in trainer preview). */
+const AREAS = [["training", "Training"], ["schulen", "Schulen"], ["probe", "Probe"], ["check", "Feierabend-Check"], ["putzen", "Putzen"]];
+const DEFAULT_AREAS = ["training", "schulen", "probe", "check"];
+const hasArea = a => isAdmin() || ((state.me && state.me.areas) || DEFAULT_AREAS).includes(a);
 const parseMaybe = v => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return null; } };
 function fmtSize(n) { if (!n) return ""; if (n < 1024 * 1024) return Math.round(n / 1024) + " KB"; return (n / 1024 / 1024).toFixed(1).replace(".", ",") + " MB"; }
 function newCode() { const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from(crypto.getRandomValues(new Uint8Array(6)), x => a[x % a.length]).join(""); }
@@ -576,18 +580,20 @@ function viewHeute() {
   const ha = state.links.filter(l => l.cat === "ha");
   const v = [h("h1", null, "Hallo " + ((state.me && state.me.name) || "") + "!"), h("p", { class: "sub", style: "margin:6px 0 0" }, fDayLong.format(new Date()))];
   v.push(zeitButton());
-  if (haCfg()) v.push(h("a", { class: "btn big checkbtn", href: "#check" }, "Feierabend-Check", haOpenCount() != null ? h("span", { class: "badge2" }, haOpenCount() ? haOpenCount() + " offen" : "✓ erledigt") : null));
+  if (haCfg() && hasArea("check")) v.push(h("a", { class: "btn big checkbtn", href: "#gym" }, "Feierabend-Check", haOpenCount() != null ? h("span", { class: "badge2" }, haOpenCount() ? haOpenCount() + " offen" : "✓ erledigt") : null));
   const backlog = Object.values(state.att).filter(a => !a.done).sort((x, y) => x.s - y.s);
   if (isAdmin() && backlog.length) { v.push(h("div", { class: "kicker" }, "Von Trainern abgehakt – in Virtuagym nachtragen", h("span", { class: "cnt" }, String(backlog.length)))); v.push(h("div", { class: "list" }, backlog.map(backlogCard))); }
   v.push(h("div", { class: "stats" },
-    [["#gym", todayK.length, "Kurse im Gym heute"], ["#probe", trialsToday.length, "Probetrainings heute"],
-     ["#schulen", wsToday.length, "Schul-Termine heute"], ["#probe", upcomingTrials().filter(l => l.date <= addDaysKey(t, 7)).length, "Probetrainings 7 Tage"]]
-      .map(([href, n, l]) => h("a", { class: "stat", href }, h("span", { class: "bar" }), h("div", null, h("div", { class: "num" }, String(n)), h("div", { class: "lbl" }, l))))));
-  v.push(h("div", { class: "kicker" }, "Als Nächstes im Gym"));
-  if (!ks) v.push(noData("Virtuagym"));
-  else { const next = todayK.filter(e => e.e > now); v.push(next.length ? h("div", { class: "list" }, next.map(e => eventCard(e))) : h("p", { class: "empty" }, "Heute keine Kurse mehr.")); }
-  if (trialsToday.length) { v.push(h("div", { class: "kicker" }, "Probetrainings heute")); v.push(h("div", { class: "list" }, trialsToday.map(trialCard))); }
-  if (wsToday.length) { v.push(h("div", { class: "kicker" }, "An Schulen heute")); v.push(h("div", { class: "list" }, wsToday.map(wsCard))); }
+    [["#training", todayK.length, "Kurse heute", "training"], ["#probe", trialsToday.length, "Probetrainings heute", "probe"],
+     ["#schulen", wsToday.length, "Schul-Termine heute", "schulen"], ["#probe", upcomingTrials().filter(l => l.date <= addDaysKey(t, 7)).length, "Probetrainings 7 Tage", "probe"]]
+      .filter(x => hasArea(x[3])).map(([href, n, l]) => h("a", { class: "stat", href }, h("span", { class: "bar" }), h("div", null, h("div", { class: "num" }, String(n)), h("div", { class: "lbl" }, l))))));
+  if (hasArea("training")) {
+    v.push(h("div", { class: "kicker" }, "Als Nächstes im Training"));
+    if (!ks) v.push(noData("Virtuagym"));
+    else { const next = todayK.filter(e => e.e > now); v.push(next.length ? h("div", { class: "list" }, next.map(e => eventCard(e))) : h("p", { class: "empty" }, "Heute keine Kurse mehr.")); }
+  }
+  if (trialsToday.length && hasArea("probe")) { v.push(h("div", { class: "kicker" }, "Probetrainings heute")); v.push(h("div", { class: "list" }, trialsToday.map(trialCard))); }
+  if (wsToday.length && hasArea("schulen")) { v.push(h("div", { class: "kicker" }, "An Schulen heute")); v.push(h("div", { class: "list" }, wsToday.map(wsCard))); }
   if (ha.length || haTile()) { v.push(h("div", { class: "kicker" }, "Home Assistant")); if (haTile()) v.push(haTile()); if (ha.length) v.push(h("div", { class: "tiles", style: "margin-top:8px" }, ha.map(l => tile(l, "ha")))); }
   return v;
 }
@@ -608,7 +614,7 @@ async function loadHa(silent) {
   catch (e) { state.ha.err = "Home Assistant nicht erreichbar (" + e.message + ")"; }
   state.ha.loading = false; paint();
 }
-setInterval(() => { if (state.session && state.route === "check" && document.visibilityState === "visible") loadHa(true); }, 20000);
+setInterval(() => { if (state.session && state.route === "gym" && document.visibilityState === "visible") { if (state.gymTab === "putzen") loadPutz(true); else loadHa(true); } }, 20000);
 const haState = id => (state.ha.states && state.ha.states[id]) || null;
 function haOpenCount() {
   const c = haCfg(); if (!c || !state.ha.states) return null;
@@ -641,9 +647,64 @@ async function toggleTask(t) {
   await ensureDienst();
   await haCall(t.id, "input_select.select_option", { option: done ? "To do" : "Done" });
 }
+/* ---------- Gym (Home Assistant): Feierabend-Check + Putzen ---------- */
+function putzCfg() { try { const c = JSON.parse(state.settings.ha_putz || ""); return c && c.sections ? c : null; } catch { return null; } }
+function viewGymHA() {
+  const canCheck = hasArea("check") && !!haCfg(), canPutz = hasArea("putzen") && !!putzCfg();
+  if (!canCheck) state.gymTab = "putzen"; else if (!canPutz) state.gymTab = "check";
+  const v = [h("h1", null, "Gym")];
+  if (canCheck && canPutz) v.push(h("div", { class: "chips", role: "group" }, [["check", "Feierabend-Check"], ["putzen", "Putzen"]].map(([k, l]) =>
+    h("button", { class: "chip", type: "button", "aria-pressed": state.gymTab === k ? "true" : "false", onclick: () => { state.gymTab = k; paint(); if (k === "putzen") loadPutz(); else loadHa(); } }, l))));
+  return v.concat(state.gymTab === "putzen" ? viewPutz() : viewCheck());
+}
+async function loadPutz(silent) {
+  if (!putzCfg() || state.putz.loading) return;
+  state.putz.loading = true; if (!silent) paint();
+  try { const j = await haFetch({ action: "states", entity: "putzen" }); state.putz.states = j.states || {}; state.putz.err = null; state.putz.at = Date.now(); }
+  catch (e) { state.putz.err = "Home Assistant nicht erreichbar (" + e.message + ")"; }
+  state.putz.loading = false; paint();
+}
+const PUTZ_NEXT = { "Offen": "Erledigt", "Erledigt": "Übersprungen", "Übersprungen": "Offen" };
+async function cyclePutz(id) {
+  const st = state.putz.states[id]; if (!st) return;
+  const next = PUTZ_NEXT[st.state] || "Erledigt";
+  st.state = next; state.putz.pending[id] = true; paint();
+  await ensureDienst();
+  try { await haFetch({ action: "call", entity: id, service: "input_select.select_option", data: { option: next } }); }
+  catch (e) { toast("Home Assistant: " + e.message); }
+  delete state.putz.pending[id];
+  setTimeout(() => loadPutz(true), 600);
+}
+function viewPutz() {
+  const c = putzCfg(); const P = state.putz;
+  const v = [];
+  if (P.err) v.push(h("p", { class: "note err" }, P.err));
+  if (!P.states) return v.concat(h("div", { class: "list" }, [1, 2, 3].map(() => h("div", { class: "skel" }))));
+  const ps = id => P.states[id] || {};
+  if (c.hint && ps(c.hint.id).state === "on") v.push(h("p", { class: "note err" }, c.hint.text));
+  const all = c.sections.flatMap(x => x.items), open = all.filter(id => ps(id).state === "Offen").length;
+  v.push(h("div", { class: "checkhead " + (open ? "bad" : "good") }, open ? open + (open === 1 ? " Punkt offen" : " Punkte offen") : "✅ Alles geputzt",
+    h("small", null, "Antippen wechselt: Offen → Erledigt → Übersprungen (nicht nötig) → Offen")));
+  const d = state.ha.states && state.ha.states[c.dienst];
+  v.push(h("div", { class: "actions", style: "margin-top:10px" },
+    c.reset ? h("button", { class: "btn small", type: "button", onclick: async () => {
+      if (!confirm(c.reset.confirm || "Alle Putzlisten zurücksetzen?")) return;
+      try { await haFetch({ action: "call", entity: c.reset.id, service: "input_button.press" }); toast("Listen neu gestartet"); } catch (e) { toast(e.message); }
+      setTimeout(() => loadPutz(true), 1200); } }, "🧹 " + (c.reset.label || "Heute Putztag")) : null));
+  for (const sec of c.sections) {
+    const o = sec.items.filter(id => ps(id).state === "Offen").length;
+    v.push(h("div", { class: "kicker" }, sec.title, h("span", { class: "cnt" }, o ? o + " offen" : "✓")));
+    v.push(h("div", { class: "list" }, sec.items.map(id => { const st = ps(id); const s0 = st.state || "–";
+      const cls = s0 === "Erledigt" ? "done" : s0 === "Übersprungen" ? "skip" : "";
+      return h("button", { class: "lead task putz " + cls, type: "button", disabled: !!P.pending[id], onclick: () => cyclePutz(id) },
+        h("span", { class: "mark" + (s0 === "Erledigt" ? " yes" : "") }, s0 === "Erledigt" ? "✓" : s0 === "Übersprungen" ? "–" : ""),
+        h("span", { class: "nm" }, (st.attrs && st.attrs.friendly_name) || id, h("small", { class: "stamp" }, s0))); })));
+  }
+  return v;
+}
 function viewCheck() {
   const c = haCfg();
-  const v = [h("h1", null, "Feierabend-Check")];
+  const v = [];
   if (!c) return v.concat(h("p", { class: "empty" }, "Noch nicht eingerichtet."));
   if (state.ha.err) v.push(h("p", { class: "note err" }, state.ha.err));
   if (!state.ha.states) return v.concat(h("div", { class: "list" }, [1, 2, 3].map(() => h("div", { class: "skel" }))));
@@ -831,7 +892,7 @@ function viewMehr() {
   v.push(h("div", { class: "kicker" }, "Zeiterfassung"));
   v.push(z ? zeitButton() : h("p", { class: "empty" }, "Für dich ist noch keine Zeiterfassung hinterlegt."));
   v.push(h("div", { class: "kicker" }, "Home Assistant"));
-  if (haCfg()) v.push(h("a", { class: "btn big checkbtn", href: "#check", style: "margin:0 0 8px" }, "Feierabend-Check öffnen"));
+  if (haCfg() && hasArea("check")) v.push(h("a", { class: "btn big checkbtn", href: "#gym", style: "margin:0 0 8px" }, "Feierabend-Check öffnen"));
   if (haTile()) v.push(haTile());
   if (ha.length) v.push(h("div", { class: "tiles", style: "margin-top:8px" }, ha.map(l => tile(l, "ha"))));
   else if (!haTile()) v.push(h("p", { class: "empty" }, "Noch kein Home-Assistant-Dashboard hinterlegt."));
@@ -943,6 +1004,13 @@ function shareCode(name, email, code) {
     h("button", { class: "btn small", type: "button", onclick: async () => { try { await navigator.clipboard.writeText(text); toast("Text kopiert"); } catch { toast("Kopieren nicht möglich"); } } }, "Text kopieren"),
     h("a", { class: "btn small", href: "https://wa.me/?text=" + encodeURIComponent(text), target: "_blank", rel: "noopener" }, "Per WhatsApp senden"));
 }
+function areaPicker(current, onsave) {
+  return h("div", { class: "areas" }, h("div", { class: "lbl" }, "Sieht diese Bereiche:"),
+    h("div", { class: "chips", style: "margin-top:4px;flex-wrap:wrap" }, AREAS.map(([k, l]) => {
+      const on = current.includes(k);
+      return h("button", { class: "chip", type: "button", "aria-pressed": on ? "true" : "false",
+        onclick: () => onsave(on ? current.filter(x => x !== k) : [...current, k]) }, (on ? "✓ " : "") + l); })));
+}
 function zeSelect(value, onchange) {
   const s = h("select", { "aria-label": "Zeiterfassung", onchange: e => onchange(e.target.value || null) },
     h("option", { value: "" }, "Keine Zeiterfassung"), h("option", { value: "timetrack" }, "Timetrack"), h("option", { value: "crewmaster" }, "Crewmeister"));
@@ -959,6 +1027,10 @@ function adminView() {
     zeSelect(p.zeiterfassung, async val => {
       const r = await sb.from("profiles").update({ zeiterfassung: val }).eq("id", p.id);
       if (r.error) toast("Speichern nicht möglich"); else { p.zeiterfassung = val; if (p.id === state.me.id) state.me.zeiterfassung = val; toast("Gespeichert"); paint(); }
+    }),
+    p.role === "admin" ? h("div", { class: "sub" }, "Admins sehen alle Bereiche.") : areaPicker(p.areas || DEFAULT_AREAS, async list => {
+      const r = await sb.from("profiles").update({ areas: list }).eq("id", p.id);
+      if (r.error) toast("Speichern nicht möglich"); else { p.areas = list; toast("Bereiche gespeichert"); paint(); }
     }),
     p.id === state.me.id ? null : h("div", { class: "actions" },
       h("button", { class: "btn small", type: "button", onclick: async () => {
@@ -977,6 +1049,8 @@ function adminView() {
     h("div", { class: "row" }, h("input", { type: "text", id: "invName", placeholder: "Vorname", required: true, maxlength: 40 }),
       h("input", { type: "email", id: "invEmail", placeholder: "E-Mail", required: true })),
     h("div", { class: "row" }, zeSelect(null, () => {}), h("select", { id: "invRole", "aria-label": "Rolle" }, h("option", { value: "trainer" }, "Trainer"), h("option", { value: "admin" }, "Admin"))),
+    h("div", { class: "areas" }, h("div", { class: "lbl" }, "Bereiche:"), h("div", { class: "chkrow" }, AREAS.map(([k, l]) =>
+      h("label", { class: "chk" }, h("input", { type: "checkbox", name: "invArea", value: k, checked: DEFAULT_AREAS.includes(k) }), l)))),
     h("button", { class: "btn cta", type: "submit" }, "Einladung erstellen"));
   f.querySelector("select").id = "invZe";
   f.addEventListener("submit", async e => {
@@ -984,7 +1058,8 @@ function adminView() {
     const name = f.querySelector("#invName").value.trim(), email = f.querySelector("#invEmail").value.trim().toLowerCase();
     if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("Bitte Name und gültige E-Mail angeben"); return; }
     const code = newCode();
-    const r = await sb.from("invites").upsert({ email, name, role: f.querySelector("#invRole").value, zeiterfassung: f.querySelector("#invZe").value || null, code, used_at: null });
+    const areas = [...f.querySelectorAll("input[name=invArea]:checked")].map(x => x.value);
+    const r = await sb.from("invites").upsert({ email, name, role: f.querySelector("#invRole").value, zeiterfassung: f.querySelector("#invZe").value || null, areas, code, used_at: null });
     if (r.error) { toast("Einladung nicht möglich: " + r.error.message); return; }
     a.lastCode = { name, email, code }; await loadAdmin(); window.scrollTo(0, 0); paint();
   });
@@ -1065,9 +1140,14 @@ const ICONS = {
   probe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7M19 8v6M16 11h6"/></svg>',
   mehr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>'
 };
+ICONS.training = ICONS.gym;
+ICONS.gym = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/><path d="M8 11h.01M16 11h.01"/></svg>';
 ICONS.eye = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 ICONS.refresh = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
-const TABS = [["heute", "Heute"], ["gym", "Gym"], ["schulen", "Schulen"], ["probe", "Probe"], ["mehr", "Infos"]];
+const ALL_TABS = [["heute", "Heute"], ["training", "Training"], ["schulen", "Schulen"], ["probe", "Probe"], ["gym", "Gym"], ["mehr", "Infos"]];
+const tabAllowed = k => k === "heute" || k === "mehr" || (k === "gym" ? (hasArea("check") && !!haCfg()) || (hasArea("putzen") && !!putzCfg()) : hasArea(k));
+const visibleTabs = () => ALL_TABS.filter(([k]) => tabAllowed(k));
+const TABS = ALL_TABS;
 function icon(k) { const s = document.createElement("span"); s.innerHTML = ICONS[k]; return s.firstChild; }
 
 function paint() {
@@ -1091,12 +1171,13 @@ function paint() {
     h("button", { class: "iconbtn" + (state.loading ? " spin" : ""), type: "button", "aria-label": "Neu laden", onclick: loadAll },
       icon("refresh"))));
   const r = state.route;
-  const nodes = r === "check" ? viewCheck() : r === "gym" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
+  const nodes = !tabAllowed(r) ? viewHeute() : r === "gym" ? viewGymHA() : r === "training" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
   const banner = state.preview ? h("div", { class: "preview" }, h("span", null, "Ansicht als Trainer – so sieht dein Team die App."),
     h("button", { class: "btn small", type: "button", onclick: () => { state.preview = false; paint(); } }, "Beenden")) : null;
   const main = h("main", { class: "wrap" }, banner, state.err ? h("p", { class: "note err" }, state.err) : null, nodes);
-  const n = upcomingTrials().filter(l => l.date <= addDaysKey(todayKey(), 1)).length;
-  const nav = h("nav", { class: "tabs", "aria-label": "Bereiche" }, h("div", { class: "wrap" }, TABS.map(([k, l]) =>
+  const n = hasArea("probe") ? upcomingTrials().filter(l => l.date <= addDaysKey(todayKey(), 1)).length : 0;
+  const tabs = visibleTabs();
+  const nav = h("nav", { class: "tabs", "aria-label": "Bereiche" }, h("div", { class: "wrap", style: "grid-template-columns:repeat(" + tabs.length + ",1fr)" }, tabs.map(([k, l]) =>
     h("a", { href: "#" + k, "aria-current": r === k ? "page" : null }, icon(k), l, k === "probe" && n ? h("span", { class: "badge" }, String(n)) : null))));
   app.replaceChildren(header, main, nav, ...(state.haOpen && safeUrl(state.settings.ha_dashboard_url) ? [haOverlay()] : []));
   document.body.style.overflow = state.haOpen ? "hidden" : "";
@@ -1107,10 +1188,10 @@ function paintKeepFocus(id) {
 }
 function route() {
   const r = (location.hash || "").slice(1);
-  state.route = TABS.some(([k]) => k === r) || r === "check" ? r : "heute";
+  state.route = r === "check" ? "gym" : (ALL_TABS.some(([k]) => k === r) ? r : "heute");
   paint(); window.scrollTo(0, 0);
   if (state.route === "mehr" && isAdmin() && !state.admin.loaded) loadAdmin();
-  if (state.route === "check") loadHa();
+  if (state.route === "gym") { if (state.gymTab === "putzen" && hasArea("putzen")) loadPutz(); else loadHa(); }
 }
 window.addEventListener("hashchange", route);
 // Refresh when the app comes back to the foreground (data changes every 15 min).
