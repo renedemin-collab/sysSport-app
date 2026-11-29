@@ -582,7 +582,7 @@ function zeitButton() {
    iOS opens the App Store page, which shows "Öffnen" when the app is installed. */
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-/* Virtuagym (trainer app "Virtuagym Coach") – opens the app where possible, otherwise the web login. */
+/* Virtuagym (main app) – opens the app where possible, otherwise the web login. */
 function vgButton() {
   const url = safeUrl(state.settings.virtuagym_url) || "https://virtuagym.com/login";
   const app = appLink("virtuagym", url);
@@ -1283,7 +1283,7 @@ function adminView() {
     h("label", { class: "f" }, "Crewmeister-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setCMi", value: state.settings.crewmaster_ios || "", placeholder: "https://apps.apple.com/…" })),
     h("div", { class: "kicker", style: "margin:14px 0 0" }, "Virtuagym"),
     h("label", { class: "f" }, "Virtuagym-Adresse (Web, optional)", h("input", { type: "url", id: "setVG", value: state.settings.virtuagym_url || "", placeholder: "https://virtuagym.com/login" })),
-    h("label", { class: "f" }, "Virtuagym-App Android (Paketname)", h("input", { type: "text", id: "setVGa", value: state.settings.virtuagym_android || "", placeholder: "digifit.virtuagym.client.android.coaching" })),
+    h("label", { class: "f" }, "Virtuagym-App Android (Paketname)", h("input", { type: "text", id: "setVGa", value: state.settings.virtuagym_android || "", placeholder: "digifit.virtuagym.client.android" })),
     h("label", { class: "f" }, "Virtuagym-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setVGi", value: state.settings.virtuagym_ios || "", placeholder: "https://apps.apple.com/…" })),
     h("button", { class: "btn cta", type: "submit" }, "Speichern"));
   sf.addEventListener("submit", async e => {
