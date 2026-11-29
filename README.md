@@ -29,5 +29,5 @@ Interne App (PWA) für das Trainer-Team von sysSport. Läuft auf iPhone und Andr
 
 ## me (persönliche Wohlbefinden-App)
 
-Ist in ein eigenes Repo umgezogen: `renedemin-collab/me`, erreichbar unter https://renedemin-collab.github.io/me/.
+Ist in ein eigenes Repo umgezogen: `renedemin-collab/Me`, erreichbar unter https://renedemin-collab.github.io/Me/.
 `web/me/` enthält nur noch eine Weiterleitung für alte Verknüpfungen (eigene Adresse, damit me nicht im sysSport-App-Fenster aufgeht).

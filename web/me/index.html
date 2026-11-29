@@ -7,10 +7,10 @@
 <script>
   // me hat eine eigene Adresse, damit es nicht mehr im sysSport-Fenster aufgeht.
   if ("serviceWorker" in navigator) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => { if (new URL(r.scope).pathname.endsWith("/sysSport-app/me/")) r.unregister(); }));
-  location.replace("https://renedemin-collab.github.io/me/");
+  location.replace("https://renedemin-collab.github.io/Me/");
 </script>
 </head>
 <body style="background:#08131f;color:#e6ebf0;font-family:sans-serif;padding:24px">
-<p>me ist umgezogen: <a style="color:#f4c542" href="https://renedemin-collab.github.io/me/">renedemin-collab.github.io/me</a></p>
+<p>me ist umgezogen: <a style="color:#f4c542" href="https://renedemin-collab.github.io/Me/">renedemin-collab.github.io/Me</a></p>
 </body>
 </html>
