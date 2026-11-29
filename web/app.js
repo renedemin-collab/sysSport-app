@@ -472,6 +472,7 @@ function contactLine(c) {
     h("div", { class: "actions" },
       c.phone ? h("a", { class: "btn small", href: telHref(c.phone) }, "Anrufen") : null,
       c.phone ? h("a", { class: "btn small", href: waHref(c.phone), target: "_blank", rel: "noopener" }, "WhatsApp") : null,
+      c.phone ? copyNumBtn(c.phone, true) : null,
       c.email ? h("a", { class: "btn small", href: "mailto:" + c.email }, "E-Mail") : null));
 }
 function dealDetails(d, showName) {
@@ -536,7 +537,7 @@ function trialCard(l) {
       h("div", { style: "min-width:0" }, h("div", { class: "when" }, keyLabel(l.date) + (l.time ? ", " + l.time : "")), h("div", { class: "ttl" }, l.name),
         l.interest ? h("div", { class: "sub" }, l.interest) : null),
       h("span", { class: "pill " + cls }, st)),
-    tel ? h("div", { class: "actions" }, h("a", { class: "btn", href: "tel:" + tel }, "Anrufen"), h("a", { class: "btn", href: waLink(tel), target: "_blank", rel: "noopener" }, "WhatsApp")) : null);
+    tel ? h("div", { class: "actions" }, h("a", { class: "btn", href: "tel:" + tel }, "Anrufen"), h("a", { class: "btn", href: waLink(tel), target: "_blank", rel: "noopener" }, "WhatsApp"), copyNumBtn(tel)) : null);
 }
 const upcomingTrials = () => (trials() || []).filter(l => l.date >= todayKey() && l.status !== "Abgesagt");
 function zeitButton() {
@@ -855,12 +856,18 @@ function waLink(phone, text) {
   const num = phone ? waNumber(phone) : "";
   const web = "https://wa.me/" + num + (text ? "?text=" + encodeURIComponent(text) : "");
   const pkg = waPref();
-  if (!pkg || !IS_ANDROID) return web;
+  if (!pkg || pkg === "ask" || !IS_ANDROID) return web; // "ask": plain wa.me link lets Samsung show its own picker where supported
   const q = [num ? "phone=" + num : "", text ? "text=" + encodeURIComponent(text) : ""].filter(Boolean).join("&");
   // "ask": no package -> Android shows its app picker (WhatsApp, WhatsApp Business, Dual Messenger copy).
   return "intent://send/?" + q + "#Intent;scheme=whatsapp;" + (pkg === "ask" ? "" : "package=" + pkg + ";") + "S.browser_fallback_url=" + encodeURIComponent(web) + ";end";
 }
 const waHref = p => waLink(p);
+/* Copy a phone number (international format) – fallback for apps a web link cannot reach, e.g. Samsung Dual Messenger. */
+function copyNumBtn(phone, small) {
+  const n = "+" + waNumber(phone);
+  return h("button", { class: "btn" + (small ? " small" : ""), type: "button", onclick: async () => {
+    try { await navigator.clipboard.writeText(n); toast("Nummer kopiert: " + n); } catch { toast(n); } } }, "Nr. kopieren");
+}
 function viewMehr() {
   const v = [h("h1", null, "Infos")];
   // Team
@@ -868,7 +875,7 @@ function viewMehr() {
   v.push(state.team.length ? h("div", { class: "list" }, state.team.map(t => h("div", { class: "lead" },
     h("div", { class: "head" }, h("div", { style: "min-width:0" }, h("div", { class: "ttl" }, t.name), t.role ? h("div", { class: "sub" }, t.role) : null),
       t.phone ? h("a", { class: "sub mono", href: telHref(t.phone) }, t.phone) : h("span", { class: "sub" }, "keine Nummer")),
-    t.phone ? h("div", { class: "actions" }, h("a", { class: "btn small", href: telHref(t.phone) }, "Anrufen"), h("a", { class: "btn small", href: waHref(t.phone), target: "_blank", rel: "noopener" }, "WhatsApp")) : null,
+    t.phone ? h("div", { class: "actions" }, h("a", { class: "btn small", href: telHref(t.phone) }, "Anrufen"), h("a", { class: "btn small", href: waHref(t.phone), target: "_blank", rel: "noopener" }, "WhatsApp"), copyNumBtn(t.phone, true)) : null,
     isAdmin() ? teamEdit(t) : null))) : h("p", { class: "empty" }, "Noch keine Kontakte."));
   if (isAdmin()) v.push(teamAdd());
   // Info items (e.g. tablet PINs)
@@ -910,7 +917,7 @@ function viewMehr() {
     const sel = h("select", { "aria-label": "WhatsApp öffnen mit", onchange: e => { try { localStorage.setItem("syssport-wa", e.target.value); } catch {} toast("Gespeichert – gilt für dieses Handy"); paint(); } },
       WA_APPS.map(([v2, l]) => h("option", { value: v2 }, l)));
     sel.value = waPref(); v.push(sel);
-    v.push(h("p", { class: "sub", style: "margin-top:6px" }, "Gilt nur für dieses Handy. „Jedes Mal fragen“ zeigt die Auswahl deines Handys – inklusive Dual-WhatsApp. Kommt keine Auswahl: In den Android-Einstellungen → Apps → WhatsApp → „Standardmäßig öffnen“ die gespeicherte Auswahl löschen."));
+    v.push(h("p", { class: "sub", style: "margin-top:6px" }, "Gilt nur für dieses Handy. „Jedes Mal fragen“ zeigt – wo das Handy es unterstützt – die Auswahl inklusive Dual-WhatsApp. Klappt das nicht: „Nr. kopieren“ antippen und die Nummer im Dual-WhatsApp einfügen."));
   }
   v.push(h("div", { class: "kicker" }, "Konto"));
   v.push(h("p", { class: "sub" }, "Angemeldet als " + (state.me ? state.me.email : "")));
