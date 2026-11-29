@@ -582,6 +582,14 @@ function zeitButton() {
    iOS opens the App Store page, which shows "Öffnen" when the app is installed. */
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+/* Virtuagym (trainer app "Virtuagym Coach") – opens the app where possible, otherwise the web login. */
+function vgButton() {
+  const url = safeUrl(state.settings.virtuagym_url) || "https://virtuagym.com/login";
+  const app = appLink("virtuagym", url);
+  return h("div", { class: "zeit", style: "margin-top:10px" },
+    h("a", { class: "btn small", href: app.href, target: app.native ? null : "_blank", rel: "noopener" }, "Virtuagym öffnen"),
+    app.native ? h("a", { class: "sub zeitweb", href: url, target: "_blank", rel: "noopener" }, "im Browser") : null);
+}
 function appLink(z, url) {
   const pkg = String(state.settings[z + "_android"] || "").trim();
   const ios = safeUrl(state.settings[z + "_ios"]);
@@ -900,7 +908,7 @@ function viewChat() {
 }
 function viewGym() {
   const ks = kurse();
-  const v = [h("h1", null, "Kurse im Gym")];
+  const v = [h("h1", null, "Kurse im Gym"), vgButton()];
   if (!ks) return v.concat(noData("Virtuagym"));
   const t = todayKey();
   const days = [...new Set(ks.map(e => dayKey(e.s)))].filter(d => d >= t);
@@ -1266,20 +1274,25 @@ function adminView() {
   v.push(f);
   // Settings: Zeiterfassung URLs
   const sf = h("form", { class: "box" },
-    h("div", { class: "kicker", style: "margin:0" }, "Zeiterfassung"),
+    h("div", { class: "kicker", style: "margin:0" }, "Zeiterfassung & Apps"),
     h("label", { class: "f" }, "Timetrack-Adresse (Web)", h("input", { type: "url", id: "setTT", value: state.settings.timetrack_url || "", placeholder: "https://…" })),
     h("label", { class: "f" }, "Crewmeister-Adresse (Web)", h("input", { type: "url", id: "setCM", value: state.settings.crewmaster_url || "", placeholder: "https://…" })),
     h("label", { class: "f" }, "Timetrack-App Android (Paketname, aus der Play-Store-Adresse „id=…“)", h("input", { type: "text", id: "setTTa", value: state.settings.timetrack_android || "", placeholder: "z. B. de.firma.app" })),
     h("label", { class: "f" }, "Timetrack-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setTTi", value: state.settings.timetrack_ios || "", placeholder: "https://apps.apple.com/…" })),
     h("label", { class: "f" }, "Crewmeister-App Android (Paketname)", h("input", { type: "text", id: "setCMa", value: state.settings.crewmaster_android || "", placeholder: "com.crewmeister.timetrackCM" })),
     h("label", { class: "f" }, "Crewmeister-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setCMi", value: state.settings.crewmaster_ios || "", placeholder: "https://apps.apple.com/…" })),
+    h("div", { class: "kicker", style: "margin:14px 0 0" }, "Virtuagym"),
+    h("label", { class: "f" }, "Virtuagym-Adresse (Web, optional)", h("input", { type: "url", id: "setVG", value: state.settings.virtuagym_url || "", placeholder: "https://virtuagym.com/login" })),
+    h("label", { class: "f" }, "Virtuagym-App Android (Paketname)", h("input", { type: "text", id: "setVGa", value: state.settings.virtuagym_android || "", placeholder: "digifit.virtuagym.client.android.coaching" })),
+    h("label", { class: "f" }, "Virtuagym-App iPhone (App-Store-Link)", h("input", { type: "url", id: "setVGi", value: state.settings.virtuagym_ios || "", placeholder: "https://apps.apple.com/…" })),
     h("button", { class: "btn cta", type: "submit" }, "Speichern"));
   sf.addEventListener("submit", async e => {
     e.preventDefault();
     const vals = { timetrack_url: sf.querySelector("#setTT").value.trim(), crewmaster_url: sf.querySelector("#setCM").value.trim(),
-      timetrack_ios: sf.querySelector("#setTTi").value.trim(), crewmaster_ios: sf.querySelector("#setCMi").value.trim() };
+      timetrack_ios: sf.querySelector("#setTTi").value.trim(), crewmaster_ios: sf.querySelector("#setCMi").value.trim(),
+      virtuagym_url: sf.querySelector("#setVG").value.trim(), virtuagym_ios: sf.querySelector("#setVGi").value.trim() };
     if (Object.values(vals).some(x => x && !safeUrl(x))) { toast("Adressen müssen mit https:// beginnen"); return; }
-    const pk = { timetrack_android: sf.querySelector("#setTTa").value.trim(), crewmaster_android: sf.querySelector("#setCMa").value.trim() };
+    const pk = { timetrack_android: sf.querySelector("#setTTa").value.trim(), crewmaster_android: sf.querySelector("#setCMa").value.trim(), virtuagym_android: sf.querySelector("#setVGa").value.trim() };
     if (Object.values(pk).some(x => x && !/^[a-zA-Z][\w.]+$/.test(x))) { toast("Paketname ungültig (nur Buchstaben, Ziffern, Punkte)"); return; }
     Object.assign(vals, pk);
     const rs = await Promise.all(Object.entries(vals).map(([key, value]) => sb.from("app_settings").update({ value }).eq("key", key)));
