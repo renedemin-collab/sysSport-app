@@ -848,7 +848,7 @@ function docKind(d) { const x = (d.file_name.split(".").pop() || "").toUpperCase
 const telHref = p => "tel:" + String(p || "").replace(/[^\d+]/g, "");
 /* WhatsApp links. On Android the user can pick which WhatsApp opens (stored per device):
    "" = system default, "com.whatsapp" = WhatsApp, "com.whatsapp.w4b" = WhatsApp Business. */
-const WA_APPS = [["", "Standard (Handy entscheidet)"], ["com.whatsapp", "WhatsApp"], ["com.whatsapp.w4b", "WhatsApp Business"]];
+const WA_APPS = [["", "Standard (Handy entscheidet)"], ["ask", "Jedes Mal fragen (auch Dual-WhatsApp)"], ["com.whatsapp", "WhatsApp"], ["com.whatsapp.w4b", "WhatsApp Business"]];
 function waPref() { try { return localStorage.getItem("syssport-wa") || ""; } catch { return ""; } }
 function waNumber(p) { let d = String(p || "").replace(/[^\d+]/g, ""); if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2); else if (d.startsWith("0")) d = "49" + d.slice(1); return d; }
 function waLink(phone, text) {
@@ -857,7 +857,8 @@ function waLink(phone, text) {
   const pkg = waPref();
   if (!pkg || !IS_ANDROID) return web;
   const q = [num ? "phone=" + num : "", text ? "text=" + encodeURIComponent(text) : ""].filter(Boolean).join("&");
-  return "intent://send/?" + q + "#Intent;scheme=whatsapp;package=" + pkg + ";S.browser_fallback_url=" + encodeURIComponent(web) + ";end";
+  // "ask": no package -> Android shows its app picker (WhatsApp, WhatsApp Business, Dual Messenger copy).
+  return "intent://send/?" + q + "#Intent;scheme=whatsapp;" + (pkg === "ask" ? "" : "package=" + pkg + ";") + "S.browser_fallback_url=" + encodeURIComponent(web) + ";end";
 }
 const waHref = p => waLink(p);
 function viewMehr() {
@@ -909,7 +910,7 @@ function viewMehr() {
     const sel = h("select", { "aria-label": "WhatsApp öffnen mit", onchange: e => { try { localStorage.setItem("syssport-wa", e.target.value); } catch {} toast("Gespeichert – gilt für dieses Handy"); paint(); } },
       WA_APPS.map(([v2, l]) => h("option", { value: v2 }, l)));
     sel.value = waPref(); v.push(sel);
-    v.push(h("p", { class: "sub", style: "margin-top:6px" }, "Gilt nur für dieses Handy. Für ein zweites (Dual-)WhatsApp: „Standard“ wählen – dann fragt Android, welches geöffnet werden soll."));
+    v.push(h("p", { class: "sub", style: "margin-top:6px" }, "Gilt nur für dieses Handy. „Jedes Mal fragen“ zeigt die Auswahl deines Handys – inklusive Dual-WhatsApp. Kommt keine Auswahl: In den Android-Einstellungen → Apps → WhatsApp → „Standardmäßig öffnen“ die gespeicherte Auswahl löschen."));
   }
   v.push(h("div", { class: "kicker" }, "Konto"));
   v.push(h("p", { class: "sub" }, "Angemeldet als " + (state.me ? state.me.email : "")));
