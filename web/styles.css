@@ -220,3 +220,17 @@ button.lead.task.done{opacity:.75}
 .putz.skip{opacity:.55}
 .putz.skip .mark{border-style:dashed}
 nav.tabs a{font-size:9.5px}
+.chatbtn{position:relative;text-decoration:none;color:inherit}
+.chatbtn .badge{position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;padding:0 5px;background:var(--accent);color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;border-radius:10px}
+.chanrow{align-items:center}
+.chathead{display:flex;align-items:center;gap:12px;margin-top:14px}
+.msgs{display:flex;flex-direction:column;gap:6px;margin:12px 0 90px}
+.msg{max-width:82%;background:var(--surface);padding:8px 12px;align-self:flex-start;border-radius:2px 12px 12px 12px}
+.msg.mine{align-self:flex-end;background:var(--brand);color:var(--on-brand);border-radius:12px 2px 12px 12px}
+.msg .who{font-size:12px;font-weight:800;color:var(--accent);margin-bottom:2px}
+.msg.mine .who{color:inherit}
+.msg .txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
+.msg .when{font-size:11px;opacity:.7;text-align:right;margin-top:2px}
+.linkbtn{background:none;border:0;color:inherit;text-decoration:underline;padding:0;font-size:inherit;cursor:pointer}
+.composer{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:5;display:flex;gap:8px;padding:8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));background:var(--bg);border-top:1px solid var(--line)}
+.composer textarea{flex:1;min-height:44px;max-height:140px;resize:none;background:var(--surface);border:1px solid var(--line);color:inherit;padding:10px 12px;font:inherit}

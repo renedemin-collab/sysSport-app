@@ -26,7 +26,7 @@ const ZE = { timetrack: "Timetrack", crewmaster: "Crewmeister" };
 const state = {
   authDraft: null, session: null, me: null, route: "heute", authMode: "login", authBusy: false, authMsg: null,
   snaps: {}, links: [], docs: [], settings: {}, loading: true, err: null,
-  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, putz: { states: null, loading: false, err: null, at: 0, pending: {} }, gymTab: "check", att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
+  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, putz: { states: null, loading: false, err: null, at: 0, pending: {} }, gymTab: "check", chat: { channels: [], msgs: [], reads: {}, open: null, loaded: false, sending: false, push: null }, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
   admin: { profiles: [], invites: [], loaded: false, lastCode: null }, confirmDel: null, busy: {}
 };
 
@@ -759,6 +759,121 @@ async function syncHaConfig() {
   } catch (e) { toast("Übernehmen fehlgeschlagen: " + e.message); }
   state.busy.hasync = false; paint();
 }
+/* ---------- Chat: channels per area, realtime, push ---------- */
+let chatSub = null;
+async function loadChat() {
+  const [ch, rd, ms] = await Promise.all([
+    sb.from("chat_channels").select("*").order("sort"),
+    sb.from("chat_reads").select("*"),
+    sb.from("chat_messages").select("*").order("created_at", { ascending: false }).limit(400)
+  ]);
+  state.chat.channels = ch.data || [];
+  state.chat.reads = Object.fromEntries((rd.data || []).map(r => [r.channel, r.last_read_at]));
+  state.chat.msgs = (ms.data || []).reverse();
+  state.chat.loaded = true;
+  if (!chatSub) chatSub = sb.channel("chat-live").on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_messages" }, p => {
+      if (!state.chat.msgs.some(m => m.id === p.new.id)) state.chat.msgs.push(p.new);
+      if (state.route === "chat" && state.chat.open === p.new.channel) markRead(); else paintKeepFocus("chatInput");
+    }).on("postgres_changes", { event: "DELETE", schema: "public", table: "chat_messages" }, p => {
+      state.chat.msgs = state.chat.msgs.filter(m => m.id !== p.old.id); paintKeepFocus("chatInput");
+    }).subscribe();
+  if (state.route === "chat") markRead();
+  paintKeepFocus("chatInput");
+}
+function chatUnreadFor(ch) {
+  const since = state.chat.reads[ch] ? Date.parse(state.chat.reads[ch]) : 0;
+  const me = state.me && state.me.id;
+  return state.chat.msgs.filter(m => m.channel === ch && m.user_id !== me && Date.parse(m.created_at) > since).length;
+}
+function chatUnread() { return state.chat.channels.reduce((n, c) => n + chatUnreadFor(c.id), 0); }
+async function markRead() {
+  const ch = state.chat.open; if (!ch || !state.me) return;
+  const now = new Date().toISOString();
+  state.chat.reads[ch] = now; paintKeepFocus("chatInput");
+  await sb.from("chat_reads").upsert({ user_id: state.me.id, channel: ch, last_read_at: now });
+}
+async function sendChat() {
+  const inp = document.getElementById("chatInput"); const body = (inp && inp.value || "").trim();
+  if (!body || state.chat.sending) return;
+  state.chat.sending = true;
+  const r = await sb.from("chat_messages").insert({ channel: state.chat.open, user_id: state.me.id, user_name: state.me.name, body }).select().single();
+  state.chat.sending = false;
+  if (r.error) { toast("Senden nicht möglich"); return; }
+  if (!state.chat.msgs.some(m => m.id === r.data.id)) state.chat.msgs.push(r.data);
+  if (inp) inp.value = "";
+  markRead(); setTimeout(() => window.scrollTo(0, document.body.scrollHeight), 50);
+}
+/* Push subscription */
+function b64ToBytes(b64) { const p = "=".repeat((4 - b64.length % 4) % 4); const s0 = atob((b64 + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(s0, c => c.charCodeAt(0)); }
+async function checkPush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) { state.chat.push = "unsupported"; return; }
+  try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+    state.chat.push = sub && Notification.permission === "granted" ? "on" : (Notification.permission === "denied" ? "denied" : "off"); } catch { state.chat.push = "off"; }
+  paintKeepFocus("chatInput");
+}
+async function enablePush() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { toast("Benachrichtigungen wurden nicht erlaubt"); await checkPush(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(state.settings.vapid_public) });
+    const j = sub.toJSON();
+    const r = await sb.from("push_subscriptions").upsert({ endpoint: j.endpoint, user_id: state.me.id, p256dh: j.keys.p256dh, auth: j.keys.auth });
+    if (r.error) throw new Error(r.error.message);
+    toast("Benachrichtigungen aktiv");
+  } catch (e) { toast("Aktivieren nicht möglich: " + e.message); }
+  checkPush();
+}
+async function disablePush() {
+  try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+    if (sub) { await sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint); await sub.unsubscribe(); } toast("Benachrichtigungen aus"); } catch {}
+  checkPush();
+}
+function pushBox() {
+  const st = state.chat.push;
+  if (st === "on") return h("p", { class: "sub" }, "🔔 Benachrichtigungen sind auf diesem Handy aktiv. ", h("button", { class: "linkbtn", type: "button", onclick: disablePush }, "Ausschalten"));
+  if (st === "unsupported") return h("p", { class: "note" }, IS_IOS ? "📲 Für Benachrichtigungen auf dem iPhone: App erst über Safari → Teilen → „Zum Home-Bildschirm“ hinzufügen und von dort öffnen." : "Dieses Gerät unterstützt keine Benachrichtigungen.");
+  if (st === "denied") return h("p", { class: "note err" }, "Benachrichtigungen sind für die App blockiert. In den Handy-Einstellungen bei Chrome bzw. der App erlauben.");
+  return h("div", { class: "note ok" }, h("div", null, "🔔 Bei neuen Nachrichten benachrichtigt werden?"),
+    h("button", { class: "btn cta small", type: "button", style: "margin-top:8px", onclick: enablePush }, "Benachrichtigungen aktivieren"));
+}
+function viewChat() {
+  const C = state.chat;
+  if (!C.loaded) return [h("h1", null, "Chat"), h("div", { class: "list" }, [1, 2, 3].map(() => h("div", { class: "skel" })))];
+  const ch = C.open && C.channels.find(c => c.id === C.open);
+  if (!ch) {
+    const v = [h("h1", null, "Chat"), pushBox()];
+    v.push(h("div", { class: "list", style: "margin-top:12px" }, C.channels.map(c => {
+      const last = [...C.msgs].reverse().find(m => m.channel === c.id); const n = chatUnreadFor(c.id);
+      return h("a", { class: "doc chanrow", href: "#chat/" + c.id }, h("span", { class: "ic" }, "#"),
+        h("div", { class: "body" }, h("div", { class: "t" }, c.name), h("div", { class: "n" }, last ? last.user_name + ": " + last.body.slice(0, 60) : "Noch keine Nachrichten")),
+        n ? h("span", { class: "badge2" }, String(n)) : null);
+    })));
+    return v;
+  }
+  const msgs = C.msgs.filter(m => m.channel === ch.id);
+  const v = [h("div", { class: "chathead" }, h("a", { class: "btn small", href: "#chat" }, "← Kanäle"), h("h1", { style: "margin:0" }, "# " + ch.name))];
+  if (!msgs.length) v.push(h("p", { class: "empty", style: "margin-top:12px" }, "Noch keine Nachrichten in diesem Kanal."));
+  let lastDay = null;
+  const list = h("div", { class: "msgs" });
+  for (const m of msgs) {
+    const dk = dayKey(Date.parse(m.created_at));
+    if (dk !== lastDay) { lastDay = dk; list.append(h("div", { class: "day", style: "text-align:center" }, keyLabel(dk))); }
+    const mine = state.me && m.user_id === state.me.id;
+    list.append(h("div", { class: "msg" + (mine ? " mine" : "") },
+      mine ? null : h("div", { class: "who" }, m.user_name),
+      h("div", { class: "txt" }, m.body),
+      h("div", { class: "when" }, fTime.format(new Date(m.created_at)),
+        mine || isAdmin() ? h("button", { class: "linkbtn", type: "button", "aria-label": "Nachricht löschen", onclick: async () => { if (!confirm("Nachricht löschen?")) return;
+          const r = await sb.from("chat_messages").delete().eq("id", m.id); if (r.error) toast("Löschen nicht möglich"); else { C.msgs = C.msgs.filter(x => x.id !== m.id); paint(); } } }, " · löschen") : null)));
+  }
+  v.push(list);
+  const inp = h("textarea", { id: "chatInput", rows: 1, maxlength: 2000, placeholder: "Nachricht an #" + ch.name, "aria-label": "Nachricht" });
+  inp.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !IS_ANDROID && !IS_IOS) { e.preventDefault(); sendChat(); } });
+  v.push(h("div", { class: "composer" }, inp, h("button", { class: "btn cta", type: "button", onclick: sendChat }, "Senden")));
+  setTimeout(() => { if (state.route === "chat" && !document.activeElement?.id) window.scrollTo(0, document.body.scrollHeight); }, 30);
+  return v;
+}
 function viewGym() {
   const ks = kurse();
   const v = [h("h1", null, "Kurse im Gym")];
@@ -1169,6 +1284,7 @@ const ICONS = {
 };
 ICONS.training = ICONS.gym;
 ICONS.gym = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/><path d="M8 11h.01M16 11h.01"/></svg>';
+ICONS.chat = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>';
 ICONS.eye = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 ICONS.refresh = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
 const ALL_TABS = [["heute", "Heute"], ["training", "Training"], ["schulen", "Schulen"], ["probe", "Probe"], ["gym", "Gym"], ["mehr", "Infos"]];
@@ -1192,13 +1308,15 @@ function paint() {
   if (state.snaps.probe) parts.push("HubSpot " + ago(snapTime("probe")));
   const header = h("header", { class: "top" }, h("div", { class: "wrap" },
     h("div", { class: "brand" }, h("b", null, "sysSport ", h("span", null, "Trainer")), h("span", { class: "stand" }, state.loading ? "Lade …" : (parts.length ? "Stand: " + parts.join(" · ") : "Noch kein Abgleich"))),
+    h("a", { class: "iconbtn chatbtn", href: "#chat", "aria-label": "Chat" + (chatUnread() ? " – " + chatUnread() + " ungelesen" : "") }, icon("chat"),
+      chatUnread() ? h("span", { class: "badge" }, String(chatUnread() > 99 ? "99+" : chatUnread())) : null),
     realAdmin() ? h("button", { class: "iconbtn" + (state.preview ? " on" : ""), type: "button", "aria-pressed": state.preview ? "true" : "false",
       "aria-label": state.preview ? "Zurück zur Admin-Ansicht" : "Ansicht als Trainer", title: state.preview ? "Zurück zur Admin-Ansicht" : "Ansicht als Trainer",
       onclick: () => { state.preview = !state.preview; paint(); toast(state.preview ? "Ansicht als Trainer" : "Admin-Ansicht"); } }, icon("eye")) : null,
     h("button", { class: "iconbtn" + (state.loading ? " spin" : ""), type: "button", "aria-label": "Neu laden", onclick: loadAll },
       icon("refresh"))));
   const r = state.route;
-  const nodes = !tabAllowed(r) ? viewHeute() : r === "gym" ? viewGymHA() : r === "training" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
+  const nodes = r === "chat" ? viewChat() : !tabAllowed(r) ? viewHeute() : r === "gym" ? viewGymHA() : r === "training" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
   const banner = state.preview ? h("div", { class: "preview" }, h("span", null, "Ansicht als Trainer – so sieht dein Team die App."),
     h("button", { class: "btn small", type: "button", onclick: () => { state.preview = false; paint(); } }, "Beenden")) : null;
   const main = h("main", { class: "wrap" }, banner, state.err ? h("p", { class: "note err" }, state.err) : null, nodes);
@@ -1214,8 +1332,9 @@ function paintKeepFocus(id) {
   paint(); const n = document.getElementById(id); if (n) { n.focus(); try { if (pos != null) n.setSelectionRange(pos, pos); } catch {} }
 }
 function route() {
-  const r = (location.hash || "").slice(1);
-  state.route = r === "check" ? "gym" : (ALL_TABS.some(([k]) => k === r) ? r : "heute");
+  const [r, arg] = (location.hash || "").slice(1).split("/");
+  state.route = r === "check" ? "gym" : r === "chat" ? "chat" : (ALL_TABS.some(([k]) => k === r) ? r : "heute");
+  if (state.route === "chat") { state.chat.open = arg || null; if (!state.chat.loaded) loadChat(); else markRead(); checkPush(); }
   paint(); window.scrollTo(0, 0);
   if (state.route === "mehr" && isAdmin() && !state.admin.loaded) loadAdmin();
   if (state.route === "gym") { if (state.gymTab === "putzen" && hasArea("putzen")) loadPutz(); else loadHa(); }
@@ -1228,7 +1347,7 @@ setInterval(() => { if (state.session && document.visibilityState === "visible")
 sb.auth.onAuthStateChange((ev, session) => {
   const had = !!state.session;
   state.session = session;
-  if (session && !had) { route(); loadAll(); }
+  if (session && !had) { route(); loadAll().then(() => { if (!state.chat.loaded) loadChat(); }); }
   if (!session) { state.me = null; state.admin = { profiles: [], invites: [], loaded: false, lastCode: null }; paint(); }
 });
 sb.auth.getSession().then(({ data }) => { if (!data.session) { state.loading = false; paint(); } });
