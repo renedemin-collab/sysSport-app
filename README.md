@@ -33,12 +33,4 @@ Ist in ein eigenes Repo umgezogen: `renedemin-collab/Me`, erreichbar unter https
 `web/me/` enthält nur noch eine Weiterleitung für alte Verknüpfungen (eigene Adresse, damit me nicht im sysSport-App-Fenster aufgeht).
 Rücken-Erinnerungen für me laufen über dieses Supabase-Projekt: Tabelle `me_devices`, Edge Function `me-push`, pg_cron `me-ruecken-reminders` (jede Minute, sendet um 9:30/11:15/13:30/16:00 Berliner Zeit).
 
-## Löwenherz (Gefühls-App für Kinder)
-
-Liegt unter `web/kids/` und läuft unter `/kids/` (eigene PWA, eigener Service Worker, kein Build-Schritt).
-- Kategorien und Unterkategorien frei anlegen, umbenennen, sortieren, löschen (Symbol + Farbe je Kategorie).
-- Vier Stufen (😢 traurig · 😕 naja · 🙂 gut · 😄 super), Symbol, Wort und Farbe einstellbar.
-- Tageswert = Durchschnitt der bewerteten Kategorien. Das Bild blendet von „traurig“ (0 %) zu „stark“ (100 %) über, wird heller, ab 85 % Funken, unter 20 % Regen.
-- Bilder: Löwe, Leuchtturm, plus beliebig viele eigene Bildpaare (Upload, liegen in IndexedDB auf dem Gerät).
-- Farben: Vorlagen (Savanne, Ozean, Wald, Beere, Himmel, Feuer) oder Akzent/Hintergrund frei wählen.
-- Alle Daten bleiben im Browser (localStorage), Sicherung als JSON unter „Einstellen“.
+Klienten für me (Coaching): Tabellen `me_clients`, `me_client_days` und RPCs `me_client_load`/`me_client_day`/`me_client_prefs` (Migration `20261129120000_me_clients.sql`). Oberfläche im Me-Repo (`coach.html`, `client.html`).
