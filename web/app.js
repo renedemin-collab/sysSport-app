@@ -530,7 +530,7 @@ function prepBox(w) {
       h("span", { class: "nm" }, "Material gepackt", p.packed_at ? h("small", { class: "stamp" }, (p.packed ? "abgehakt von " : "zurückgesetzt von ") + stamp(p.packed_by_name, p.packed_at)) : null)),
     h("button", { class: "colorrow", type: "button", "aria-expanded": open ? "true" : "false", onclick: () => { state.colorOpen = open ? null : w.id; paint(); } },
       h("span", { class: "swatch" + (col ? "" : " none"), style: col ? "background:" + col.hex : null }),
-      h("span", { class: "nm" }, "Label-Farbe: " + (col ? col.name : "noch nicht gewählt"),
+      h("span", { class: "nm" }, "Anhängerfarbe Material: " + (col ? col.name : "noch nicht gewählt"),
         p.color_at ? h("small", { class: "stamp" }, "gewählt von " + stamp(p.color_by_name, p.color_at)) : null),
       h("span", { class: "sub" }, open ? "▲" : "▼")),
     open ? h("div", { class: "swatches" },
@@ -1309,7 +1309,7 @@ function adminView() {
     h("button", { class: "del", type: "button", "aria-label": l.title + " löschen", onclick: async () => {
       const r = await sb.from("links").delete().eq("id", l.id); if (r.error) toast("Löschen nicht möglich"); else { state.links = state.links.filter(x => x.id !== l.id); paint(); } } }, "✕")))));
   // Label colours for workshop material
-  const cf = h("form", { class: "box" }, h("div", { class: "kicker", style: "margin:0" }, "Label-Farben für Workshop-Material"),
+  const cf = h("form", { class: "box" }, h("div", { class: "kicker", style: "margin:0" }, "Anhängerfarben für Workshop-Material"),
     state.colors.length ? h("div", { class: "list" }, state.colors.map(c => h("div", { class: "docrow" },
       h("div", { class: "doc" }, h("span", { class: "swatch", style: "background:" + c.hex }), h("div", { class: "body" }, h("div", { class: "t" }, c.name), h("div", { class: "n" }, c.hex))),
       h("button", { class: "del", type: "button", "aria-label": c.name + " löschen", onclick: async () => {
