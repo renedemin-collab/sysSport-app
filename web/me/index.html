@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08131f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="me">
+<title>me</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Leuchtturm: Bild + Lichtschichten, gemeinsam skaliert, damit die Lampe immer an der richtigen Stelle sitzt -->
+<div class="scene" aria-hidden="true">
+  <div class="scene-inner">
+    <img src="leuchtturm.jpg" alt="" class="scene-img">
+    <div class="halo"></div>
+    <div class="beams"><div class="beam-rot"></div></div>
+    <div class="core"></div>
+    <div class="dark"></div>
+  </div>
+</div>
+
+<header class="top">
+  <h1 class="logo">me</h1>
+  <button class="icon-btn" id="btn-menu" aria-label="Einstellungen">
+    <svg viewBox="0 0 24 24" width="22" height="22"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+  </button>
+</header>
+
+<main>
+  <!-- HEUTE -->
+  <section id="view-today" class="view active">
+    <div class="glow-readout">
+      <div class="glow-pct" id="glow-pct">0 %</div>
+      <div class="glow-label" id="glow-label">Leuchtkraft</div>
+    </div>
+
+    <nav class="daynav">
+      <button class="icon-btn" id="day-prev" aria-label="Tag zurück">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="daylabel" id="day-label">Heute</button>
+      <button class="icon-btn" id="day-next" aria-label="Tag vor">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </nav>
+
+    <div id="cats"></div>
+  </section>
+
+  <!-- STATISTIK -->
+  <section id="view-stats" class="view">
+    <div class="seg" id="range">
+      <button data-r="7" class="on">7 Tage</button>
+      <button data-r="30">30 Tage</button>
+      <button data-r="90">90 Tage</button>
+    </div>
+    <div id="stats"></div>
+  </section>
+</main>
+
+<nav class="tabs">
+  <button data-view="today" class="on">
+    <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 21h6M10 21l.6-11h2.8l.6 11M8.5 10h7M10 6.5h4V10h-4zM12 3v3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Heute</span>
+  </button>
+  <button data-view="stats">
+    <svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 20V12M10 20V5M15 20v-9M20 20V8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span>Statistik</span>
+  </button>
+</nav>
+
+<!-- Einstellungen -->
+<div class="sheet-bg" id="sheet-bg" hidden></div>
+<div class="sheet" id="sheet" hidden>
+  <h2>Einstellungen</h2>
+  <p class="muted">Deine Einträge bleiben nur auf diesem Gerät gespeichert. Mach ab und zu eine Sicherung.</p>
+  <button class="btn" id="btn-export">Sicherung speichern</button>
+  <label class="btn">Sicherung laden<input type="file" id="file-import" accept="application/json,.json" hidden></label>
+  <button class="btn danger" id="btn-wipe">Alle Einträge löschen</button>
+  <button class="btn ghost" id="btn-close">Schließen</button>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
