@@ -1097,12 +1097,23 @@ function uploadForm() {
   const cats = [...new Set(state.docs.map(d => d.category))].sort();
   const dl = h("datalist", { id: "catList" }, cats.map(c => h("option", { value: c })));
   const fileIn = h("input", { type: "file", id: "upFile", style: "display:none" });
-  fileIn.addEventListener("change", () => { const f0 = fileIn.files && fileIn.files[0]; if (f0) { U.file = f0; if (!U.title) U.title = f0.name.replace(/\.[^.]+$/, ""); paint(); } });
+  // Read the file right away: files from cloud providers (Drive, mail attachments) can become unreadable later on Android.
+  fileIn.addEventListener("change", async () => {
+    const f0 = fileIn.files && fileIn.files[0]; if (!f0) return;
+    if (f0.size > 50 * 1024 * 1024) { toast("Datei ist größer als 50 MB"); return; }
+    U.reading = true; paint();
+    try {
+      const buf = await Promise.race([f0.arrayBuffer(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 30000))]);
+      U.file = { name: f0.name, size: f0.size, type: f0.type || "application/octet-stream", blob: new Blob([buf], { type: f0.type || "application/octet-stream" }) };
+      if (!U.title) U.title = f0.name.replace(/\.[^.]+$/, "");
+    } catch { toast("Datei konnte nicht gelesen werden. Bitte die Datei erst aufs Handy herunterladen (z. B. in „Downloads“) und dort auswählen."); }
+    U.reading = false; paint();
+  });
   const bind = (id, key, attrs) => { const el = h("input", { type: "text", id, value: U[key], ...attrs }); el.addEventListener("input", () => { U[key] = el.value; }); return el; };
   const f = h("form", { class: "box" },
     h("div", { class: "kicker", style: "margin:0" }, "Unterlage hochladen"),
     fileIn,
-    h("button", { class: "btn", type: "button", onclick: () => fileIn.click() }, U.file ? "📄 " + U.file.name + " (" + fmtSize(U.file.size) + ") – ändern" : "📎 Datei auswählen"),
+    h("button", { class: "btn filepick", type: "button", disabled: !!U.reading, onclick: () => fileIn.click() }, U.reading ? "Datei wird gelesen …" : U.file ? "📄 " + U.file.name + " (" + fmtSize(U.file.size) + ") – ändern" : "📎 Datei auswählen"),
     bind("upTitle", "title", { placeholder: "Titel, z. B. Notfallplan Gym", maxlength: 100 }),
     h("div", { class: "row" }, bind("upCat", "cat", { placeholder: "Kategorie, z. B. Abläufe", list: "catList", maxlength: 40 }), dl,
       bind("upNote", "note", { placeholder: "Kurzinfo (optional)", maxlength: 140 })),
@@ -1118,7 +1129,11 @@ function uploadForm() {
     const safe = file.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.-]+/g, "_").slice(-80) || "datei";
     const path = crypto.randomUUID() + "/" + safe;
     state.busy.upload = true; paint();
-    const up = await sb.storage.from("bibliothek").upload(path, file, { contentType: file.type || "application/octet-stream" });
+    let up;
+    try {
+      up = await Promise.race([sb.storage.from("bibliothek").upload(path, file.blob, { contentType: file.type }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("Zeitüberschreitung – bitte Internetverbindung prüfen und erneut versuchen")), 60000))]);
+    } catch (err) { up = { error: err }; }
     if (up.error) { state.busy.upload = false; toast("Hochladen fehlgeschlagen: " + up.error.message); paint(); return; }
     const ins = await sb.from("documents").insert({ title, category, note, file_path: path, file_name: file.name, mime: file.type, size: file.size, uploaded_by: state.me.id }).select().single();
     state.busy.upload = false;
