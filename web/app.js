@@ -561,8 +561,15 @@ const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platf
 function appLink(z, url) {
   const pkg = String(state.settings[z + "_android"] || "").trim();
   const ios = safeUrl(state.settings[z + "_ios"]);
-  if (IS_ANDROID && /^[a-zA-Z][\w.]+$/.test(pkg))
-    return { native: true, href: "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=" + pkg + ";S.browser_fallback_url=" + encodeURIComponent(url) + ";end" };
+  if (IS_ANDROID && /^[a-zA-Z][\w.]+$/.test(pkg)) {
+    // Chrome only hands "browsable" links to other apps. Try the app via its own web address (if it claims it),
+    // otherwise fall back to the Play Store page, which shows "Öffnen" when the app is installed.
+    const store = "https://play.google.com/store/apps/details?id=" + encodeURIComponent(pkg);
+    const web = safeUrl(state.settings[z + "_url"]);
+    if (web) { const u = new URL(web);
+      return { native: true, href: "intent://" + u.host + u.pathname + u.search + "#Intent;scheme=https;package=" + pkg + ";S.browser_fallback_url=" + encodeURIComponent(store) + ";end" }; }
+    return { native: true, href: store };
+  }
   if (IS_IOS && ios) return { native: true, href: ios };
   return { native: false, href: url };
 }
