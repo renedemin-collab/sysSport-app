@@ -167,7 +167,7 @@ const snapTime = k => state.snaps[k] ? Date.parse(state.snaps[k].updated_at) : 0
 
 /* ---------- data loading ---------- */
 async function loadAll() {
-  state.loading = true; state.err = null; paint();
+  state.loading = true; state.err = null; lastLoadAt = Date.now(); paint();
   const [me, snaps, links, docs, settings, team, infos, att, colors, prep] = await Promise.all([
     sb.from("profiles").select("*").eq("id", state.session.user.id).maybeSingle(),
     sb.from("snapshots").select("kind, data, updated_at"),
@@ -1091,33 +1091,40 @@ function infoAdd() {
   });
   return f;
 }
+/* Upload form state lives in state.up, so a repaint (e.g. when returning from the phone's file picker) keeps the selection. */
 function uploadForm() {
+  const U = state.up || (state.up = { file: null, title: "", cat: "", note: "" });
   const cats = [...new Set(state.docs.map(d => d.category))].sort();
   const dl = h("datalist", { id: "catList" }, cats.map(c => h("option", { value: c })));
+  const fileIn = h("input", { type: "file", id: "upFile", style: "display:none" });
+  fileIn.addEventListener("change", () => { const f0 = fileIn.files && fileIn.files[0]; if (f0) { U.file = f0; if (!U.title) U.title = f0.name.replace(/\.[^.]+$/, ""); paint(); } });
+  const bind = (id, key, attrs) => { const el = h("input", { type: "text", id, value: U[key], ...attrs }); el.addEventListener("input", () => { U[key] = el.value; }); return el; };
   const f = h("form", { class: "box" },
     h("div", { class: "kicker", style: "margin:0" }, "Unterlage hochladen"),
-    h("input", { type: "file", id: "upFile", required: true }),
-    h("input", { type: "text", id: "upTitle", placeholder: "Titel, z. B. Notfallplan Gym", maxlength: 100 }),
-    h("div", { class: "row" }, h("input", { type: "text", id: "upCat", placeholder: "Kategorie, z. B. Abläufe", list: "catList", maxlength: 40 }), dl,
-      h("input", { type: "text", id: "upNote", placeholder: "Kurzinfo (optional)", maxlength: 140 })),
-    h("button", { class: "btn cta", type: "submit", disabled: !!state.busy.upload }, state.busy.upload ? "Lade hoch …" : "Hochladen"));
+    fileIn,
+    h("button", { class: "btn", type: "button", onclick: () => fileIn.click() }, U.file ? "📄 " + U.file.name + " (" + fmtSize(U.file.size) + ") – ändern" : "📎 Datei auswählen"),
+    bind("upTitle", "title", { placeholder: "Titel, z. B. Notfallplan Gym", maxlength: 100 }),
+    h("div", { class: "row" }, bind("upCat", "cat", { placeholder: "Kategorie, z. B. Abläufe", list: "catList", maxlength: 40 }), dl,
+      bind("upNote", "note", { placeholder: "Kurzinfo (optional)", maxlength: 140 })),
+    h("button", { class: "btn cta", type: "submit", disabled: !!state.busy.upload || !U.file }, state.busy.upload ? "Lade hoch …" : "Hochladen"));
   f.addEventListener("submit", async e => {
     e.preventDefault();
-    const file = f.querySelector("#upFile").files[0];
+    const file = U.file;
     if (!file) { toast("Bitte eine Datei auswählen"); return; }
     if (file.size > 50 * 1024 * 1024) { toast("Datei ist größer als 50 MB"); return; }
-    const title = f.querySelector("#upTitle").value.trim() || file.name.replace(/\.[^.]+$/, "");
-    const category = f.querySelector("#upCat").value.trim() || "Allgemein";
-    const note = f.querySelector("#upNote").value.trim() || null;
-    const safe = file.name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w.-]+/g, "_").slice(-80);
+    const title = U.title.trim() || file.name.replace(/\.[^.]+$/, "");
+    const category = U.cat.trim() || "Allgemein";
+    const note = U.note.trim() || null;
+    const safe = file.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.-]+/g, "_").slice(-80) || "datei";
     const path = crypto.randomUUID() + "/" + safe;
     state.busy.upload = true; paint();
     const up = await sb.storage.from("bibliothek").upload(path, file, { contentType: file.type || "application/octet-stream" });
     if (up.error) { state.busy.upload = false; toast("Hochladen fehlgeschlagen: " + up.error.message); paint(); return; }
     const ins = await sb.from("documents").insert({ title, category, note, file_path: path, file_name: file.name, mime: file.type, size: file.size, uploaded_by: state.me.id }).select().single();
     state.busy.upload = false;
-    if (ins.error) { await sb.storage.from("bibliothek").remove([path]); toast("Speichern fehlgeschlagen"); paint(); return; }
+    if (ins.error) { await sb.storage.from("bibliothek").remove([path]); toast("Speichern fehlgeschlagen: " + ins.error.message); paint(); return; }
     state.docs.push(ins.data); state.docs.sort((a, b) => a.category.localeCompare(b.category) || a.title.localeCompare(b.title));
+    state.up = null;
     toast("Hochgeladen – alle Trainer sehen es jetzt"); paint();
   });
   return f;
@@ -1341,7 +1348,9 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 // Refresh when the app comes back to the foreground (data changes every 15 min).
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.session && !state.loading) loadAll(); });
+// Reload when the app comes back to the foreground – but not right after a short switch (e.g. the file picker).
+let lastLoadAt = 0;
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.session && !state.loading && !state.busy.upload && Date.now() - lastLoadAt > 120000) loadAll(); });
 setInterval(() => { if (state.session && document.visibilityState === "visible") paint(); }, 60000);
 
 sb.auth.onAuthStateChange((ev, session) => {
