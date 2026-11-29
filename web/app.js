@@ -583,6 +583,27 @@ function zeitButton() {
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 /* Virtuagym (main app) – opens the app where possible, otherwise the web login. */
+/* Month-end reminder: from two days before the month ends until the 1st, 10:00 (device time). */
+function monthEndDeadline(now = new Date()) {
+  const y = now.getFullYear(), m = now.getMonth();
+  // Deadline of this month's close: 1st of next month, 10:00. After the 1st 10:00 the reminder is gone.
+  const thisFirst = new Date(y, m, 1, 10, 0, 0);
+  if (now < thisFirst) return thisFirst;                 // 1st of the month, before 10:00
+  const next = new Date(y, m + 1, 1, 10, 0, 0);
+  const start = new Date(y, m + 1, 1); start.setDate(start.getDate() - 2); // 00:00 two days before the 1st
+  return now >= start ? next : null;
+}
+function monthEndBanner() {
+  const dl = monthEndDeadline(); if (!dl) return null;
+  const when = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "numeric" }).format(dl);
+  const z = state.me && state.me.zeiterfassung;
+  const hrs = (dl - Date.now()) / 36e5;
+  return h("div", { class: "monthend", role: "status" },
+    h("div", { class: "me-ttl" }, "⏰ Monatsabschluss"),
+    h("div", null, "Bitte trag alle deine Zeiten bis ", h("b", null, when + ", 10\u00a0Uhr"), " ein" + (z ? " (" + ZE[z] + ")" : "") + "."),
+    hrs <= 24 ? h("div", { class: "me-sub" }, hrs < 1 ? "Weniger als eine Stunde!" : "Noch " + Math.floor(hrs) + " Stunden.") : null,
+    z && state.route !== "heute" ? zeitButton() : null);
+}
 function vgButton() {
   const url = safeUrl(state.settings.virtuagym_url) || "https://virtuagym.com/login";
   const app = appLink("virtuagym", url);
@@ -1389,7 +1410,7 @@ function paint() {
   const nodes = r === "chat" ? viewChat() : !tabAllowed(r) ? viewHeute() : r === "gym" ? viewGymHA() : r === "training" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
   const banner = state.preview ? h("div", { class: "preview" }, h("span", null, "Ansicht als Trainer – so sieht dein Team die App."),
     h("button", { class: "btn small", type: "button", onclick: () => { state.preview = false; paint(); } }, "Beenden")) : null;
-  const main = h("main", { class: "wrap" }, banner, state.err ? h("p", { class: "note err" }, state.err) : null, nodes);
+  const main = h("main", { class: "wrap" }, banner, r !== "chat" ? monthEndBanner() : null, state.err ? h("p", { class: "note err" }, state.err) : null, nodes);
   const n = hasArea("probe") ? upcomingTrials().filter(l => l.date <= addDaysKey(todayKey(), 1)).length : 0;
   const tabs = visibleTabs();
   const nav = h("nav", { class: "tabs", "aria-label": "Bereiche" }, h("div", { class: "wrap", style: "grid-template-columns:repeat(" + tabs.length + ",1fr)" }, tabs.map(([k, l]) =>
