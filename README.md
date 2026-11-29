@@ -26,3 +26,12 @@ Interne App (PWA) für das Trainer-Team von sysSport. Läuft auf iPhone und Andr
 - Daten liegen in der EU (Supabase eu-west-1). Schriften sind selbst gehostet (kein Google Fonts).
 - Die App lädt nur die Felder, die Trainer brauchen (z. B. keine E-Mail-Adressen von Probeschülern).
 - Der Publishable Key in `web/config.js` ist öffentlich vorgesehen; alle Tabellen sind per RLS geschützt.
+
+## me (persönliche Wohlbefinden-App)
+
+Eigenständige kleine PWA im Ordner `web/me/` – hat nichts mit der Trainer-App zu tun, wird aber über dieselbe GitHub-Pages-Seite unter `/me/` ausgeliefert.
+
+- Vier Rubriken: Essen, Schlafen, Bewegen, Rücken – jeweils bewertet mit miserabel / naja / geht / top.
+- Je besser der Tag, desto heller leuchtet die Lampe im Leuchtturm (Leuchtkraft = Summe der Bewertungen / Maximum).
+- Statistik über 7 / 30 / 90 Tage.
+- Daten liegen nur im Browser des Geräts (localStorage), kein Server, kein Login. Sicherung als JSON-Datei über das ⋯-Menü.
