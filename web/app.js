@@ -166,8 +166,9 @@ function plainText(html) {
 const snapTime = k => state.snaps[k] ? Date.parse(state.snaps[k].updated_at) : 0;
 
 /* ---------- data loading ---------- */
-async function loadAll() {
-  state.loading = true; state.err = null; lastLoadAt = Date.now(); paint();
+async function loadAll(bg) {
+  bg = bg === true; const P = bg ? bgPaint : paint;
+  state.loading = true; state.err = null; lastLoadAt = Date.now(); P();
   const [me, snaps, links, docs, settings, team, infos, att, colors, prep] = await Promise.all([
     sb.from("profiles").select("*").eq("id", state.session.user.id).maybeSingle(),
     sb.from("snapshots").select("kind, data, updated_at"),
@@ -181,7 +182,7 @@ async function loadAll() {
     sb.from("workshop_prep").select("*").gte("s", Date.now() - 7 * 864e5).limit(500)
   ]);
   state.me = me.data || null;
-  if (!state.me || !state.me.active) { state.loading = false; paint(); return; }
+  if (!state.me || !state.me.active) { state.loading = false; P(); return; }
   const firstErr = [snaps, links, docs, settings, team, infos, att, colors, prep].find(r => r.error);
   if (firstErr) state.err = "Daten konnten nicht geladen werden (" + firstErr.error.message + ").";
   state.snaps = Object.fromEntries((snaps.data || []).map(r => [r.kind, r]));
@@ -192,15 +193,15 @@ async function loadAll() {
   state.att = Object.fromEntries((att.data || []).map(r => [r.event_id, r]));
   state.colors = colors.data || [];
   state.prep = Object.fromEntries((prep.data || []).map(r => [r.event_id, r]));
-  state.loading = false; paint();
-  if (isAdmin() && state.route === "mehr") loadAdmin();
+  state.loading = false; P();
+  if (isAdmin() && state.route === "mehr") loadAdmin(bg);
 }
-async function loadAdmin() {
+async function loadAdmin(bg) {
   const [p, i] = await Promise.all([
     sb.from("profiles").select("*").order("name"),
     sb.from("invites").select("*").is("used_at", null).order("created_at", { ascending: false })
   ]);
-  state.admin.profiles = p.data || []; state.admin.invites = i.data || []; state.admin.loaded = true; paint();
+  state.admin.profiles = p.data || []; state.admin.invites = i.data || []; state.admin.loaded = true; bg === true ? bgPaint() : paint();
 }
 
 /* ---------- auth ---------- */
@@ -618,7 +619,7 @@ async function loadHa(silent) {
   state.ha.loading = true; if (!silent) paint();
   try { const j = await haFetch({ action: "states" }); state.ha.states = j.states || {}; state.ha.err = null; state.ha.at = Date.now(); }
   catch (e) { state.ha.err = "Home Assistant nicht erreichbar (" + e.message + ")"; }
-  state.ha.loading = false; paint();
+  state.ha.loading = false; silent ? bgPaint() : paint();
 }
 setInterval(() => { if (state.session && state.route === "gym" && document.visibilityState === "visible") { if (state.gymTab === "putzen") loadPutz(true); else loadHa(true); } }, 20000);
 const haState = id => (state.ha.states && state.ha.states[id]) || null;
@@ -668,7 +669,7 @@ async function loadPutz(silent) {
   state.putz.loading = true; if (!silent) paint();
   try { const j = await haFetch({ action: "states", entity: "putzen" }); state.putz.states = j.states || {}; state.putz.err = null; state.putz.at = Date.now(); }
   catch (e) { state.putz.err = "Home Assistant nicht erreichbar (" + e.message + ")"; }
-  state.putz.loading = false; paint();
+  state.putz.loading = false; silent ? bgPaint() : paint();
 }
 const PUTZ_NEXT = { "Offen": "Erledigt", "Erledigt": "Übersprungen", "Übersprungen": "Offen" };
 async function cyclePutz(id) {
@@ -908,7 +909,7 @@ async function syncHubspotNow() {
   state.busy.sync = true; paint();
   try { await fetch(url, { method: "POST", mode: "no-cors", body: JSON.stringify({ source: "app" }) }); toast("Abgleich läuft – neue Daten in ca. 20 Sekunden"); }
   catch { toast("Abgleich konnte nicht gestartet werden"); state.busy.sync = false; paint(); return; }
-  setTimeout(async () => { state.busy.sync = false; await loadAll(); toast("Schul-Daten aktualisiert"); }, 20000);
+  setTimeout(async () => { state.busy.sync = false; await loadAll(true); toast("Schul-Daten aktualisiert"); }, 20000);
 }
 function syncButton() {
   if (!isAdmin() || !safeUrl(state.settings.sync_hook_url)) return null;
@@ -1349,7 +1350,30 @@ function paint() {
   app.replaceChildren(header, main, nav, ...(state.haOpen && safeUrl(state.settings.ha_dashboard_url) ? [haOverlay()] : []));
   document.body.style.overflow = state.haOpen ? "hidden" : "";
 }
-function paintKeepFocus(id) {
+// Repaint triggered in the background (timer, chat, reload): keep anything the user is typing.
+const fieldKey = (el, i) => el.id || [el.tagName, el.type, el.name, el.placeholder, i].join("|");
+function bgPaint() {
+  const fields = [...document.querySelectorAll("#app input, #app textarea, #app select")];
+  const saved = new Map(); const seen = {};
+  fields.forEach(el => { const sig = [el.tagName, el.type, el.name, el.placeholder].join("|"); seen[sig] = (seen[sig] || 0) + 1;
+    if (el.dataset.dirty) saved.set(fieldKey(el, seen[sig]), el.type === "checkbox" || el.type === "radio" ? { c: el.checked } : { v: el.value }); });
+  const act = document.activeElement; let focusKey = null, pos = null;
+  if (act && fields.includes(act)) { const sig = [act.tagName, act.type, act.name, act.placeholder].join("|"); let n = 0;
+    for (const el of fields) { if ([el.tagName, el.type, el.name, el.placeholder].join("|") === sig) n++; if (el === act) break; }
+    focusKey = fieldKey(act, n); try { pos = act.selectionStart; } catch {} }
+  paint();
+  if (!saved.size && !focusKey) return;
+  const seen2 = {};
+  document.querySelectorAll("#app input, #app textarea, #app select").forEach(el => {
+    const sig = [el.tagName, el.type, el.name, el.placeholder].join("|"); seen2[sig] = (seen2[sig] || 0) + 1;
+    const k = fieldKey(el, seen2[sig]); const v = saved.get(k);
+    if (v) { if ("c" in v) el.checked = v.c; else el.value = v.v; el.dataset.dirty = "1"; }
+    if (k === focusKey) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch {} }
+  });
+}
+document.addEventListener("input", e => { if (e.target && e.target.dataset) e.target.dataset.dirty = "1"; }, true);
+document.addEventListener("change", e => { if (e.target && e.target.dataset) e.target.dataset.dirty = "1"; }, true);
+function paintKeepFocus(id) { if (id) return bgPaint();
   const el = document.getElementById(id); const pos = el ? el.selectionStart : null;
   paint(); const n = document.getElementById(id); if (n) { n.focus(); try { if (pos != null) n.setSelectionRange(pos, pos); } catch {} }
 }
@@ -1365,8 +1389,8 @@ window.addEventListener("hashchange", route);
 // Refresh when the app comes back to the foreground (data changes every 15 min).
 // Reload when the app comes back to the foreground – but not right after a short switch (e.g. the file picker).
 let lastLoadAt = 0;
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.session && !state.loading && !state.busy.upload && Date.now() - lastLoadAt > 120000) loadAll(); });
-setInterval(() => { if (state.session && document.visibilityState === "visible") paint(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.session && !state.loading && !state.busy.upload && Date.now() - lastLoadAt > 120000) loadAll(true); });
+setInterval(() => { if (state.session && document.visibilityState === "visible") bgPaint(); }, 60000);
 
 sb.auth.onAuthStateChange((ev, session) => {
   const had = !!state.session;
