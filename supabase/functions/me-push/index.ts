@@ -14,9 +14,16 @@ const TEXTS: Record<string, string> = {
   "16:00": "Letzte Rücken-Runde für heute – noch nicht top?",
 };
 
-// Text für Klienten je nach Tageszeit
-function clientText(slot: string) {
+// Text für Klienten je nach Tageszeit; mit Modul ADHS werden Termine genannt (tagsüber heute, abends morgen/übermorgen)
+type T = { client_id: string; day: string; time: string | null; title: string };
+const tline = (ts: T[]) => ts.map(t => (t.time ? t.time + " " : "") + t.title).join(", ");
+function clientText(slot: string, today: T[] = [], tomorrow: T[] = [], after: T[] = []) {
   const h = parseInt(slot.slice(0, 2), 10) || 0;
+  if (h >= 19 && (tomorrow.length || after.length)) {
+    const parts = [tomorrow.length ? `Morgen: ${tline(tomorrow)}.` : "", after.length ? `Übermorgen: ${tline(after)}.` : ""].filter(Boolean).join(" ");
+    return { title: "me · Achtung, das steht an", body: `${parts} Zeit für deinen Tagesabschluss 🌙` };
+  }
+  if (h < 19 && today.length) return { title: "me · Denk dran", body: `Heute: ${tline(today)}. Und kurz eintragen, wie es dir geht.` };
   if (h >= 19) return { title: "me · Tagesabschluss", body: "Zeit für deinen Tagesabschluss 🌙 Was ist dir heute gut gelungen?" };
   if (h < 11) return { title: "me", body: "Guten Morgen! Wie startest du in den Tag? Trag kurz ein, wie es dir geht." };
   if (h < 15) return { title: "me", body: "Kurzer Check: Wie läuft dein Tag bisher? Denk auch an deine Routinen." };
@@ -35,10 +42,18 @@ Deno.serve(async (req) => {
   if (body.kind === "client") {
     const rows: { id: string; slot: string }[] = Array.isArray(body.rows) ? body.rows : [];
     if (!rows.length) return json({ sent: 0 });
-    const { data: devs } = await svc.from("me_client_push").select("id, endpoint, p256dh, auth").in("id", rows.map(r => r.id));
-    await Promise.all((devs || []).map(async (d) => {
+    const { data: devs } = await svc.from("me_client_push").select("id, client_id, endpoint, p256dh, auth, me_clients(adhs)").in("id", rows.map(r => r.id));
+    // Termine (nur Klienten mit Modul ADHS) für heute, morgen, übermorgen – Berliner Datum
+    const ymd = (add: number) => new Date(Date.now() + add * 864e5).toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
+    const days = [ymd(0), ymd(1), ymd(2)];
+    const adhsIds = [...new Set((devs || []).filter((d: any) => d.me_clients?.adhs).map((d: any) => d.client_id))];
+    const { data: tms } = adhsIds.length
+      ? await svc.from("me_client_termine").select("client_id, day, time, title").in("client_id", adhsIds).in("day", days).eq("done", false).order("time", { nullsFirst: false })
+      : { data: [] as T[] };
+    await Promise.all((devs || []).map(async (d: any) => {
       const slot = rows.find(r => r.id === d.id)?.slot || "12:00";
-      const payload = JSON.stringify({ ...clientText(slot), tag: "me-client" });
+      const mine = ((tms || []) as T[]).filter(t => t.client_id === d.client_id);
+      const payload = JSON.stringify({ ...clientText(slot, mine.filter(t => t.day === days[0]), mine.filter(t => t.day === days[1]), mine.filter(t => t.day === days[2])), tag: "me-client" });
       try { await webpush.sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, payload, { TTL: 1800, urgency: "high" }); sent++; }
       catch (e) { const code = (e as any)?.statusCode; if (code === 404 || code === 410) await svc.from("me_client_push").delete().eq("id", d.id); }
     }));
