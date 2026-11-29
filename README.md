@@ -29,9 +29,5 @@ Interne App (PWA) für das Trainer-Team von sysSport. Läuft auf iPhone und Andr
 
 ## me (persönliche Wohlbefinden-App)
 
-Eigenständige kleine PWA im Ordner `web/me/` – hat nichts mit der Trainer-App zu tun, wird aber über dieselbe GitHub-Pages-Seite unter `/me/` ausgeliefert.
-
-- Vier Rubriken: Essen, Schlafen, Bewegen, Rücken – jeweils bewertet mit miserabel / naja / geht / top.
-- Je besser der Tag, desto heller leuchtet die Lampe im Leuchtturm (Leuchtkraft = Summe der Bewertungen / Maximum).
-- Statistik über 7 / 30 / 90 Tage.
-- Daten liegen nur im Browser des Geräts (localStorage), kein Server, kein Login. Sicherung als JSON-Datei über das ⋯-Menü.
+Ist in ein eigenes Repo umgezogen: `renedemin-collab/Me`, erreichbar unter https://renedemin-collab.github.io/Me/.
+`web/me/` enthält nur noch eine Weiterleitung für alte Verknüpfungen (eigene Adresse, damit me nicht im sysSport-App-Fenster aufgeht).
