@@ -26,7 +26,7 @@ const ZE = { timetrack: "Timetrack", crewmaster: "Crewmeister" };
 const state = {
   authDraft: null, session: null, me: null, route: "heute", authMode: "login", authBusy: false, authMsg: null,
   snaps: {}, links: [], docs: [], settings: {}, loading: true, err: null,
-  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, putz: { states: null, loading: false, err: null, at: 0, pending: {} }, gymTab: "check", chat: { channels: [], msgs: [], reads: {}, open: null, loaded: false, sending: false, push: null }, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
+  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, putz: { states: null, loading: false, err: null, at: 0, pending: {} }, gymTab: "check", chat: { channels: [], msgs: [], reads: {}, open: null, loaded: false, sending: false, push: null }, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: lsGet("syssport-tr") || "alle", wsTrainer: lsGet("syssport-wstr") || "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
   admin: { profiles: [], invites: [], loaded: false, lastCode: null }, confirmDel: null, busy: {}
 };
 
@@ -73,6 +73,27 @@ function fmtSize(n) { if (!n) return ""; if (n < 1024 * 1024) return Math.round(
 function newCode() { const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from(crypto.getRandomValues(new Uint8Array(6)), x => a[x % a.length]).join(""); }
 
 /* ---------- shaping of synced data ---------- */
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+/* Trainer filter (chips): "Alle", "Meine" (own first name) and every trainer name in the list. Choice is remembered per device. */
+const normName = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const myFirst = () => normName((state.me && state.me.name) || "").trim().split(/\s+/)[0];
+const isMine = name => { const f = myFirst(); return !!f && normName(name).split(/[\s,&/+]+/).includes(f); };
+function trainerChips(names, key, lsKey) {
+  let cur = state[key];
+  if (cur !== "alle" && cur !== "meine" && !names.includes(cur)) cur = "alle";
+  const opts = [["alle", "Alle Trainer"], ...(names.some(isMine) ? [["meine", "Nur meine"]] : []), ...names.map(n => [n, n])];
+  return h("div", { class: "chips", role: "group", "aria-label": "Nach Trainer filtern", style: "margin-top:8px" },
+    opts.map(([k, l]) => h("button", { class: "chip", type: "button", "aria-pressed": cur === k ? "true" : "false",
+      onclick: () => { state[key] = k; lsSet(lsKey, k); paint(); } }, l)));
+}
+function trainerMatch(key, names) {
+  const cur = state[key];
+  if (cur === "alle") return () => true;
+  if (cur === "meine") return list => list.some(isMine);
+  if (!names.includes(cur)) return () => true;
+  return list => list.includes(cur);
+}
 function kurse() {
   const s = state.snaps.kurse; if (!s) return null;
   const j = parseMaybe(s.data) || {};
@@ -887,13 +908,11 @@ function viewGym() {
   v.push(h("div", { class: "chips", role: "group", "aria-label": "Tag" },
     ["alle", ...days].map(d => h("button", { class: "chip", type: "button", "aria-pressed": state.dayFilter === d ? "true" : "false",
       onclick: () => { state.dayFilter = d; paint(); } }, d === "alle" ? "Alle Tage" : keyLabel(d)))));
-  const sel = h("select", { "aria-label": "Trainer filtern", style: "margin-top:8px", onchange: e => { state.trainer = e.target.value; paint(); } },
-    h("option", { value: "alle" }, "Alle Trainer"), trainers.map(x => h("option", { value: x }, x)));
-  sel.value = trainers.includes(state.trainer) ? state.trainer : "alle";
-  v.push(sel);
+  v.push(trainerChips(trainers, "trainer", "syssport-tr"));
+  const okT = trainerMatch("trainer", trainers);
   let list = ks.filter(e => dayKey(e.s) >= t && !e.trial);
   if (state.dayFilter !== "alle") list = list.filter(e => dayKey(e.s) === state.dayFilter);
-  if (sel.value !== "alle") list = list.filter(e => e.trainer === sel.value);
+  list = list.filter(e => okT([e.trainer]));
   if (!list.length) v.push(h("p", { class: "empty", style: "margin-top:12px" }, "Keine Kurse für diese Auswahl."));
   let cur = null;
   for (const e of list) {
@@ -923,10 +942,15 @@ function viewSchulen() {
   const sb0 = syncButton(); if (sb0) v.push(h("div", { class: "actions", style: "margin-top:10px" }, sb0));
   if (!ws && !ds) return v.concat(noData("Kalender/HubSpot"));
   const now = Date.now();
-  const list = (ws || []).filter(w => w.e > now - 12 * 3600e3);
+  const upcoming = (ws || []).filter(w => w.e > now - 12 * 3600e3);
+  const names = [...new Set(upcoming.flatMap(w => w.team))].sort((a, b) => a.localeCompare(b, "de"));
+  if (names.length) v.push(trainerChips(names, "wsTrainer", "syssport-wstr"));
+  const okW = trainerMatch("wsTrainer", names);
+  const filtered = state.wsTrainer !== "alle" && names.length && (state.wsTrainer === "meine" || names.includes(state.wsTrainer));
+  const list = upcoming.filter(w => okW(w.team));
   // Termine (calendar) with HubSpot details
   v.push(h("div", { class: "kicker" }, "Termine", h("span", { class: "cnt" }, String(list.length))));
-  if (!list.length) v.push(h("p", { class: "empty" }, ws ? "Keine Schul-Termine in den nächsten Wochen." : "Kalender noch nicht abgeglichen."));
+  if (!list.length) v.push(h("p", { class: "empty" }, !ws ? "Kalender noch nicht abgeglichen." : filtered ? "Keine Schul-Termine für diese Auswahl." : "Keine Schul-Termine in den nächsten Wochen."));
   let cur = null;
   for (const w of list) {
     const k = dayKey(w.s);
@@ -934,7 +958,8 @@ function viewSchulen() {
     v.push(h("div", { style: "margin-bottom:8px" }, wsCard(w)));
   }
   // Deals without an upcoming appointment: open requests, offers, confirmed but not yet in the calendar
-  if (ds) {
+  if (ds && filtered) v.push(h("p", { class: "sub", style: "margin-top:12px" }, "Anfragen & Aufträge ohne Termin sind ausgeblendet, solange nach Trainer gefiltert wird."));
+  if (ds && !filtered) {
     const used = new Set(list.flatMap(w => matchDeals(w.title).map(d => d.id)));
     const order = Object.keys(DEAL_STAGES);
     const rest = ds.filter(d => !used.has(d.id)).sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage));
