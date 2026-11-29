@@ -31,3 +31,4 @@ Interne App (PWA) für das Trainer-Team von sysSport. Läuft auf iPhone und Andr
 
 Ist in ein eigenes Repo umgezogen: `renedemin-collab/Me`, erreichbar unter https://renedemin-collab.github.io/Me/.
 `web/me/` enthält nur noch eine Weiterleitung für alte Verknüpfungen (eigene Adresse, damit me nicht im sysSport-App-Fenster aufgeht).
+Rücken-Erinnerungen für me laufen über dieses Supabase-Projekt: Tabelle `me_devices`, Edge Function `me-push`, pg_cron `me-ruecken-reminders` (jede Minute, sendet um 9:30/11:15/13:30/16:00 Berliner Zeit).
