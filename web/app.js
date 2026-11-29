@@ -216,6 +216,7 @@ async function loadAll(bg) {
   state.prep = Object.fromEntries((prep.data || []).map(r => [r.event_id, r]));
   state.loading = false; P();
   if (isAdmin() && state.route === "mehr") loadAdmin(bg);
+  if (realAdmin()) loadMake();
 }
 async function loadAdmin(bg) {
   const [p, i] = await Promise.all([
@@ -639,7 +640,7 @@ function viewHeute() {
   const trialsToday = (tr || []).filter(l => l.date === t && l.status !== "Abgesagt");
   const wsToday = (ws || []).filter(w => dayKey(w.s) === t || (w.allDay && w.s <= now && w.e > now));
   const v = [h("h1", null, "Hallo " + ((state.me && state.me.name) || "") + "!"), h("p", { class: "sub", style: "margin:6px 0 0" }, fDayLong.format(new Date()))];
-  v.push(zeitButton());
+  v.push(zeitButton(), makeAlert());
   if (haCfg() && hasArea("check")) v.push(h("a", { class: "btn big checkbtn", href: "#gym" }, "Feierabend-Check", haOpenCount() != null ? h("span", { class: "badge2" }, haOpenCount() ? haOpenCount() + " offen" : "✓ erledigt") : null));
   const backlog = Object.values(state.att).filter(a => !a.done).sort((x, y) => x.s - y.s);
   if (isAdmin() && backlog.length) { v.push(h("div", { class: "kicker" }, "Von Trainern abgehakt – in Virtuagym nachtragen", h("span", { class: "cnt" }, String(backlog.length)))); v.push(h("div", { class: "list" }, backlog.map(backlogCard))); }
@@ -665,6 +666,54 @@ async function haFetch(payload) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || ("Fehler " + r.status));
   return j;
+}
+/* ---------- Admin: Make scenarios (edge function "make") ---------- */
+async function loadMake(force) {
+  const m = state.make || (state.make = { list: null, err: null, at: 0, loading: false });
+  if (m.loading || (!force && Date.now() - m.at < 10 * 60000)) return;
+  m.loading = true; bgPaint();
+  try {
+    const { data: s } = await sb.auth.getSession();
+    const r = await fetch(cfg.supabaseUrl + "/functions/v1/make", { method: "POST",
+      headers: { "Content-Type": "application/json", apikey: cfg.supabaseKey, Authorization: "Bearer " + (s.session && s.session.access_token) }, body: "{}" });
+    const j = await r.json().catch(() => ({}));
+    if (j.error) { m.err = j.error; m.list = null; } else { m.list = j.scenarios || []; m.err = null; }
+  } catch { m.err = "Make nicht erreichbar"; }
+  m.at = Date.now(); m.loading = false; bgPaint();
+}
+const makeProblems = () => ((state.make && state.make.list) || []).filter(x => x.invalid || x.paused || x.lastStatus === 3 || x.dlq);
+function makeAlert() {
+  if (!isAdmin()) return null;
+  const n = makeProblems().length; if (!n) return null;
+  return h("a", { class: "note err", href: "#mehr", style: "display:block;margin-top:12px;text-decoration:none" },
+    "⚠️ " + (n === 1 ? "1 Automation hat" : n + " Automationen haben") + " gerade ein Problem – Details unter Infos → Automationen.");
+}
+function makeBlock() {
+  const m = state.make || {};
+  const v = [h("div", { class: "kicker", id: "automationen" }, "Automationen (Make)", m.list ? h("span", { class: "cnt" }, String(m.list.length)) : null)];
+  if (m.err === "no_token" || m.err === "bad_token") {
+    v.push(h("div", { class: "note" }, m.err === "no_token" ? "Noch kein Make-Schlüssel hinterlegt." : "Der Make-Schlüssel wird nicht akzeptiert.",
+      h("div", { class: "sub", style: "margin-top:6px" }, "In Make: Profil → API/MCP-Zugang → Token hinzufügen (Bereich „scenarios:read“). Den Token in Supabase unter Edge Functions → Secrets als MAKE_TOKEN speichern.")));
+    return v;
+  }
+  if (m.err) { v.push(h("p", { class: "note err" }, m.err)); }
+  if (!m.list) { v.push(h("p", { class: "sub" }, m.loading ? "Lade …" : "–")); return v; }
+  const ST = { 1: ["OK", "ok"], 2: ["Warnung", "warn"], 3: ["Fehler", "live"] };
+  v.push(h("div", { class: "list" }, m.list.map(x => {
+    const [lbl, cls] = x.invalid ? ["Ungültig", "live"] : x.paused ? ["Pausiert", "warn"] : !x.active ? ["Aus", "muted"] : ST[x.lastStatus] || ["Noch nie", "muted"];
+    const info = [x.lastRun ? "zuletzt " + ago(Date.parse(x.lastRun)) : "noch nicht gelaufen",
+      x.next ? "nächster Lauf " + fDay.format(new Date(x.next)) + " " + fTime.format(new Date(x.next)) : (x.sched === "immediately" ? "startet bei Ereignis" : x.sched === "on-demand" ? "nur manuell" : "")].filter(Boolean).join(" · ");
+    return h("div", { class: "lead" + (cls === "live" ? " bad" : "") },
+      h("div", { class: "head" }, h("div", { class: "ttl", style: "min-width:0" }, x.name), h("span", { class: "pill " + cls }, lbl)),
+      h("div", { class: "sub" }, info),
+      x.errors7d ? h("div", { class: "sub", style: "color:var(--accent)" }, x.errors7d + (x.errors7d === 1 ? " Fehler" : " Fehler") + " in den letzten 7 Tagen") : null,
+      x.dlq ? h("div", { class: "sub", style: "color:var(--accent)" }, x.dlq + " unvollständige Ausführung(en) warten in Make") : null,
+      x.lastError && (x.lastStatus === 3 || x.errors7d) ? h("div", { class: "sub mono", style: "margin-top:4px;overflow-wrap:anywhere" }, "Letzter Fehler (" + ago(Date.parse(x.lastError.at)) + "): " + x.lastError.msg) : null,
+      h("div", { class: "actions" }, h("a", { class: "btn small", href: "https://eu2.make.com/" + 2884947 + "/scenarios/" + x.id + "/edit", target: "_blank", rel: "noopener" }, "In Make öffnen")));
+  })));
+  v.push(h("div", { class: "actions" }, h("button", { class: "btn small", type: "button", disabled: !!m.loading, onclick: () => loadMake(true) }, m.loading ? "Lade …" : "Aktualisieren"),
+    h("span", { class: "sub" }, m.at ? "Stand " + fTime.format(new Date(m.at)) : "")));
+  return v;
 }
 async function loadHa(silent) {
   if (!haCfg() || state.ha.loading) return;
@@ -1362,6 +1411,7 @@ function adminView() {
   v.push(cf);
   const st = ["kurse", "probe", "schulen", "deals", "contacts"].map(k => (({ kurse: "Virtuagym", probe: "Probeschüler", schulen: "Kalender Schulen", deals: "Schul-Aufträge", contacts: "Ansprechpartner" })[k]) + ": " + (state.snaps[k] ? ago(snapTime(k)) : "noch nie"));
   v.push(h("div", { class: "kicker" }, "Abgleich (Make)"), h("p", { class: "sub" }, st.join(" · ")), syncButton());
+  v.push(...makeBlock());
   return v;
 }
 
