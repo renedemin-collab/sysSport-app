@@ -317,7 +317,9 @@ const extraName = x => typeof x === "string" ? x : (x && x.n) || "";
 
 /* ---------- attendance for trainers without Virtuagym ---------- */
 // Today's classes, from 30 min before start, as long as Virtuagym itself is not confirmed.
-const canMark = ev => !ev.conf && dayKey(ev.s) === todayKey() && Date.now() >= ev.s - 30 * 60000;
+// Trainers with their own Virtuagym access confirm there, not in the app.
+const vgUser = () => !!(state.me && state.me.virtuagym);
+const canMark = ev => !vgUser() && !ev.conf && dayKey(ev.s) === todayKey() && Date.now() >= ev.s - 30 * 60000;
 function draftFor(ev) {
   if (!state.drafts[ev.id]) {
     const a = state.att[ev.id];
@@ -1194,6 +1196,12 @@ function adminView() {
       const r = await sb.from("profiles").update({ zeiterfassung: val }).eq("id", p.id);
       if (r.error) toast("Speichern nicht möglich"); else { p.zeiterfassung = val; if (p.id === state.me.id) state.me.zeiterfassung = val; toast("Gespeichert"); paint(); }
     }),
+    h("label", { class: "chk", style: "margin-top:8px" }, h("input", { type: "checkbox", checked: !!p.virtuagym, onchange: async e => {
+      const val = e.target.checked; const r = await sb.from("profiles").update({ virtuagym: val }).eq("id", p.id);
+      if (r.error) { toast("Speichern nicht möglich"); e.target.checked = !val; return; }
+      p.virtuagym = val; if (p.id === state.me.id) state.me.virtuagym = val;
+      toast(val ? p.name + " bestätigt in Virtuagym – kein Abhaken in der App" : p.name + " kann in der App abhaken"); paint();
+    } }), "Hat eigenen Virtuagym-Zugang (hakt dort ab, nicht in der App)"),
     p.role === "admin" ? h("div", { class: "sub" }, "Admins sehen alle Bereiche.") : areaPicker(p.areas || DEFAULT_AREAS, async list => {
       const r = await sb.from("profiles").update({ areas: list }).eq("id", p.id);
       if (r.error) toast("Speichern nicht möglich"); else { p.areas = list; toast("Bereiche gespeichert"); paint(); }
@@ -1217,6 +1225,7 @@ function adminView() {
     h("div", { class: "row" }, zeSelect(null, () => {}), h("select", { id: "invRole", "aria-label": "Rolle" }, h("option", { value: "trainer" }, "Trainer"), h("option", { value: "admin" }, "Admin"))),
     h("div", { class: "areas" }, h("div", { class: "lbl" }, "Bereiche:"), h("div", { class: "chkrow" }, AREAS.map(([k, l]) =>
       h("label", { class: "chk" }, h("input", { type: "checkbox", name: "invArea", value: k, checked: DEFAULT_AREAS.includes(k) }), l)))),
+    h("label", { class: "chk" }, h("input", { type: "checkbox", id: "invVg" }), "Hat eigenen Virtuagym-Zugang (hakt dort ab, nicht in der App)"),
     h("button", { class: "btn cta", type: "submit" }, "Einladung erstellen"));
   f.querySelector("select").id = "invZe";
   f.addEventListener("submit", async e => {
@@ -1225,7 +1234,7 @@ function adminView() {
     if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("Bitte Name und gültige E-Mail angeben"); return; }
     const code = newCode();
     const areas = [...f.querySelectorAll("input[name=invArea]:checked")].map(x => x.value);
-    const r = await sb.from("invites").upsert({ email, name, role: f.querySelector("#invRole").value, zeiterfassung: f.querySelector("#invZe").value || null, areas, code, used_at: null });
+    const r = await sb.from("invites").upsert({ email, name, role: f.querySelector("#invRole").value, zeiterfassung: f.querySelector("#invZe").value || null, areas, virtuagym: f.querySelector("#invVg").checked, code, used_at: null });
     if (r.error) { toast("Einladung nicht möglich: " + r.error.message); return; }
     a.lastCode = { name, email, code }; await loadAdmin(); window.scrollTo(0, 0); paint();
   });
