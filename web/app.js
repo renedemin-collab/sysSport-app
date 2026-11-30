@@ -566,9 +566,10 @@ const iwHere = (sid, n) => { const m = iwMark(sid, n); return !!(m && m.present)
 const iwTotal = sid => state.iw.marks.filter(x => x.student_id === sid && x.present).length;
 const iwHeld = c => { const ns = new Set(state.iw.marks.filter(m => m.course_id === c.id).map(m => m.session)); Object.keys(c.dates || {}).forEach(k => ns.add(+k)); return ns; };
 // Calendar appointment -> course (by the course's match text) and the session that belongs to that day
+// Several lists can share one appointment (e.g. girls and boys at the same time).
 function iwForAppointment(w) {
   const t = iwNorm(w.title);
-  return state.iw.courses.find(c => !c.archived && c.match && iwNorm(c.match) && t.includes(iwNorm(c.match))) || null;
+  return state.iw.courses.filter(c => !c.archived && c.match && iwNorm(c.match) && t.includes(iwNorm(c.match)));
 }
 function iwSessionFor(c, day) {
   const d = c.dates || {};
@@ -623,9 +624,10 @@ function iwNoteEdit(c, s, n) {
 function iwOpen(c, n, day) { state.iw.sess = n || null; state.iw.day = day || null; location.hash = "#iw/" + c.id; }
 function iwButton(w) {
   if (!hasArea("schulen") || !IW_HINT.test(w.title) || !state.iw.loaded) return null;
-  const c = iwForAppointment(w), day = dayKey(w.s);
-  if (c) { const n = iwSessionFor(c, day);
-    return h("div", { class: "actions" }, h("button", { class: "btn small cta", type: "button", onclick: () => iwOpen(c, n, day) }, "Teilnehmerliste · Termin " + n)); }
+  const cs = iwForAppointment(w), day = dayKey(w.s);
+  if (cs.length) return h("div", { class: "actions" }, cs.map(c => { const n = iwSessionFor(c, day);
+    const part = cs.length > 1 ? (c.name.split(/\s+[–-]\s+/).slice(1).join(" – ") || c.name) : "Teilnehmerliste";
+    return h("button", { class: "btn small cta", type: "button", onclick: () => iwOpen(c, n, day) }, part + " · Termin " + n); }));
   return h("div", { class: "actions" }, h("button", { class: "btn small", type: "button", onclick: () => {
     state.iw.draft = { name: iwMatchText(w.title), match: iwMatchText(w.title).replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim(), school: "", sessions: 12 }; state.wsTab = "listen"; location.hash = "#schulen"; paint(); } }, "Teilnehmerliste anlegen"));
 }
