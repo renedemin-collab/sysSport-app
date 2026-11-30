@@ -786,17 +786,17 @@ function iwPrint(c) {
   const held = iwHeld(c), used = k => held.has(k);
   const nm = s => [s.first_name, s.last_name].filter(Boolean).join(" ");
   const rows = sts.map(s => "<tr><th>" + esc([s.last_name, s.first_name].filter(Boolean).join(", ")) + (iwSub(c, s) ? "<br><small>" + esc(iwSub(c, s)) + "</small>" : "") + "</th>" +
-    cols.map(k => { const m = iwMark(s.id, k); if (m && m.note) notes.push([s, k, m.note]); return "<td>" + (m && m.present ? "✓" : "") + (m && m.note ? "<sup>" + notes.length + "</sup>" : "") + "</td>"; }).join("") +
+    cols.map(k => { const m = iwMark(s.id, k); if (m && m.note) notes.push([s, k, m.note]); return "<td>" + (m && m.present ? "✓" : "") + (m && m.note ? "<i class=nt>" + esc(m.note) + "</i>" : "") + "</td>"; }).join("") +
     "<td><b>" + iwTotal(s.id) + "</b></td></tr>").join("");
   const html = "<!doctype html><html lang=de><head><meta charset=utf-8><title>" + esc(iwFileName(c, "pdf")) + "</title><style>" +
     "body{font:12px/1.35 system-ui,sans-serif;margin:16px;color:#000}h1{font-size:18px;margin:0 0 2px}p{margin:0 0 10px;color:#444}" +
     "table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #999;padding:4px 2px;text-align:center;overflow:hidden}tbody th,tfoot th{text-align:left;font-weight:600;padding-left:5px}thead th:first-child{width:24%}" +
     "@media (max-width:700px){body{font-size:10px;margin:8px}h1{font-size:15px}}" +
-    "thead th small{display:block;font-weight:400;font-size:10px}td sup{color:#7F0002}ol{margin:12px 0 0;padding-left:20px}@page{size:A4 landscape;margin:12mm}" +
+    "thead th small{display:block;font-weight:400;font-size:10px}td .nt{display:block;font-size:8px;line-height:1.15;color:#7F0002;font-style:italic;overflow-wrap:anywhere;hyphens:auto}ul{margin:4px 0 0;padding-left:20px}@page{size:A4 landscape;margin:12mm}" +
     "</style></head><body><h1>Teilnehmerliste " + esc(c.name) + "</h1><p>" + esc([c.school, "Stand " + fDay.format(new Date())].filter(Boolean).join(" · ")) + "</p>" +
     "<table><thead><tr><th style=text-align:left>Name</th>" + cols.map(k => "<th>" + k + "<small>" + esc(dLong(k).slice(0, 6)) + "</small></th>").join("") + "<th>Σ</th></tr></thead><tbody>" + rows + "</tbody>" +
     "<tfoot><tr><th style=text-align:left>Anwesend</th>" + cols.map(k => "<td>" + (used(k) ? sts.filter(s => iwHere(s.id, k)).length : "") + "</td>").join("") + "<td></td></tr></tfoot></table>" +
-    (notes.length ? "<ol>" + notes.map(([s, k, t]) => "<li>" + esc(nm(s)) + ", Termin " + k + (dLong(k) ? " (" + esc(dLong(k).slice(0, 6)) + ")" : "") + ": " + esc(t) + "</li>").join("") + "</ol>" : "") +
+    (notes.length ? "<p style=\"margin:12px 0 0\"><b>Notizen</b></p><ul>" + notes.map(([s, k, t]) => "<li>" + esc(nm(s)) + ", Termin " + k + (dLong(k) ? " (" + esc(dLong(k).slice(0, 6)) + ")" : "") + ": " + esc(t) + "</li>").join("") + "</ul>" : "") +
     "<script>setTimeout(()=>print(),300)<\/script></body></html>";
   const w = window.open("", "_blank");
   if (!w) { toast("Bitte Pop-ups für die App erlauben"); return; }
