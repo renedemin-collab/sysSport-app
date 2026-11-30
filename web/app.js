@@ -720,7 +720,7 @@ function viewIwCourse(id) {
     const row = h("div", { class: "iwrow" + (on ? " on" : "") },
       h("button", { class: "iwtick", type: "button", "aria-pressed": on ? "true" : "false", disabled: !!state.saving[s.id + "|" + n], onclick: () => iwToggle(c, s, n) },
         h("span", { class: "box" }, on ? "✓" : ""),
-        h("span", { class: "nm" }, h("b", null, [s.last_name, s.first_name].filter(Boolean).join(", ")), s.school && s.school !== c.school ? h("small", null, s.school) : null,
+        h("span", { class: "nm" }, h("b", null, [s.last_name, s.first_name].filter(Boolean).join(", ")), iwSub(c, s) ? h("small", null, iwSub(c, s)) : null,
           m && m.note ? h("small", { class: "iwnotetxt" }, "📝 " + m.note) : null),
         h("span", { class: "cnt" }, total + "/" + c.sessions)),
       h("button", { class: "iwmore" + (m && m.note ? " has" : ""), type: "button", "aria-label": "Notiz zu Termin " + n, title: "Notiz", onclick: () => { I.noteFor = I.noteFor === s.id ? null : s.id; paint(); } }, "📝"),
@@ -767,9 +767,9 @@ async function iwExportCsv(c) {
   const { sts, cols, dLong, cell } = iwExportData(c);
   const q = v => { const t = String(v == null ? "" : v); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const lines = [["Kurs", c.name], ["Schule", c.school || ""], ["Stand", fDay.format(new Date()) + " " + fTime.format(new Date())], [],
-    ["Nachname", "Vorname", "Schule", ...cols.map(k => "Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : "")), "Anwesend gesamt"],
-    ...sts.map(s => [s.last_name, s.first_name, s.school || c.school || "", ...cols.map(k => cell(s.id, k)), iwTotal(s.id) + "/" + c.sessions]),
-    ["", "", "Anwesend pro Termin", ...cols.map(k => String(sts.filter(s => iwHere(s.id, k)).length)), ""]];
+    ["Nachname", "Vorname", "Klasse", "Schule", ...cols.map(k => "Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : "")), "Anwesend gesamt"],
+    ...sts.map(s => [s.last_name, s.first_name, s.klasse || "", s.school || c.school || "", ...cols.map(k => cell(s.id, k)), iwTotal(s.id) + "/" + c.sessions]),
+    ["", "", "", "Anwesend pro Termin", ...cols.map(k => String(sts.filter(s => iwHere(s.id, k)).length)), ""]];
   const csv = "\ufeff" + lines.map(l => l.map(q).join(";")).join("\r\n");
   const file = new File([csv], iwFileName(c, "csv"), { type: "text/csv" });
   // On phones the share sheet is the most reliable way to save/send the file; otherwise download it.
@@ -783,7 +783,7 @@ function iwPrint(c) {
   const { sts, cols, dLong, cell } = iwExportData(c);
   const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
   const notes = [];
-  const rows = sts.map(s => "<tr><th>" + esc([s.last_name, s.first_name].filter(Boolean).join(", ")) + (s.school && s.school !== c.school ? "<br><small>" + esc(s.school) + "</small>" : "") + "</th>" +
+  const rows = sts.map(s => "<tr><th>" + esc([s.last_name, s.first_name].filter(Boolean).join(", ")) + (iwSub(c, s) ? "<br><small>" + esc(iwSub(c, s)) + "</small>" : "") + "</th>" +
     cols.map(k => { const m = iwMark(s.id, k); if (m && m.note) notes.push([s, k, m.note]); return "<td>" + (m && m.present ? "✓" : "") + (m && m.note ? "<sup>" + notes.length + "</sup>" : "") + "</td>"; }).join("") +
     "<td><b>" + iwTotal(s.id) + "</b></td></tr>").join("");
   const html = "<!doctype html><html lang=de><head><meta charset=utf-8><title>" + esc(iwFileName(c, "pdf")) + "</title><style>" +
@@ -799,16 +799,18 @@ function iwPrint(c) {
   if (!w) { toast("Bitte Pop-ups für die App erlauben"); return; }
   w.document.open(); w.document.write(html); w.document.close();
 }
+const iwSub = (c, s) => [s.klasse ? "Kl. " + s.klasse : "", s.school && s.school !== c.school ? s.school : ""].filter(Boolean).join(" · ");
 function iwStudentAdd(c) {
   const f = h("form", { class: "box iwadd" },
     h("div", { class: "kicker", style: "margin:0" }, "Teilnehmer hinzufügen"),
     h("div", { class: "row" }, h("input", { type: "text", name: "fn", placeholder: "Vorname", required: true, maxlength: 60, autocomplete: "off" }),
       h("input", { type: "text", name: "ln", placeholder: "Nachname", maxlength: 60, autocomplete: "off" })),
-    h("input", { type: "text", name: "sc", placeholder: "Schule" + (c.school ? " (leer = " + c.school + ")" : ""), maxlength: 120, autocomplete: "off" }),
+    h("div", { class: "row" }, h("input", { type: "text", name: "kl", placeholder: "Klasse", maxlength: 20, autocomplete: "off", style: "max-width:110px" }),
+      h("input", { type: "text", name: "sc", placeholder: "Schule" + (c.school ? " (leer = " + c.school + ")" : ""), maxlength: 120, autocomplete: "off" })),
     h("button", { class: "btn cta", type: "submit" }, "Hinzufügen"));
   f.addEventListener("submit", async e => {
     e.preventDefault();
-    const row = { course_id: c.id, first_name: f.fn.value.trim(), last_name: f.ln.value.trim(), school: f.sc.value.trim() || c.school || null };
+    const row = { course_id: c.id, first_name: f.fn.value.trim(), last_name: f.ln.value.trim(), klasse: f.kl.value.trim() || null, school: f.sc.value.trim() || c.school || null };
     if (!row.first_name) return;
     const r = await sb.from("iw_students").insert(row).select().single();
     if (r.error) { toast("Hinzufügen nicht möglich"); return; }
@@ -821,7 +823,8 @@ function iwStudentEdit(c, s) {
   const f = h("form", { class: "box" },
     h("div", { class: "row" }, h("input", { type: "text", name: "fn", value: s.first_name, required: true, maxlength: 60, "aria-label": "Vorname" }),
       h("input", { type: "text", name: "ln", value: s.last_name || "", maxlength: 60, "aria-label": "Nachname" })),
-    h("input", { type: "text", name: "sc", value: s.school || "", maxlength: 120, placeholder: "Schule" }),
+    h("div", { class: "row" }, h("input", { type: "text", name: "kl", value: s.klasse || "", maxlength: 20, placeholder: "Klasse", "aria-label": "Klasse", style: "max-width:110px" }),
+      h("input", { type: "text", name: "sc", value: s.school || "", maxlength: 120, placeholder: "Schule", "aria-label": "Schule" })),
     h("div", { class: "actions" }, h("button", { class: "btn cta small", type: "submit" }, "Speichern"),
       h("button", { class: "btn small", type: "button", onclick: () => { state.iw.editStudent = null; paint(); } }, "Abbrechen"),
       h("button", { class: "btn small danger", type: "button", onclick: async () => {
@@ -831,7 +834,7 @@ function iwStudentEdit(c, s) {
         state.iw.editStudent = null; paint(); } }, "Entfernen")));
   f.addEventListener("submit", async e => {
     e.preventDefault();
-    const patch = { first_name: f.fn.value.trim(), last_name: f.ln.value.trim(), school: f.sc.value.trim() || null };
+    const patch = { first_name: f.fn.value.trim(), last_name: f.ln.value.trim(), klasse: f.kl.value.trim() || null, school: f.sc.value.trim() || null };
     if (!patch.first_name) return;
     const r = await sb.from("iw_students").update(patch).eq("id", s.id);
     if (r.error) { toast("Speichern nicht möglich"); return; }
