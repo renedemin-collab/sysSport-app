@@ -709,12 +709,13 @@ function viewIwCourse(id) {
   // Session picker
   v.push(h("div", { class: "chips", role: "group", "aria-label": "Termin" },
     Array.from({ length: c.sessions }, (_, i) => i + 1).map(k => h("button", { class: "chip" + (iwHeld(c).has(k) ? " done" : ""), type: "button", "aria-pressed": k === n ? "true" : "false",
-      onclick: () => { I.sess = k; I.day = null; I.noteFor = null; paint(); } }, "Termin " + k + (fD(k) ? " · " + fD(k) : ""))),
+      onclick: () => { I.sess = k; I.day = null; I.noteFor = null; I.remarkEdit = null; paint(); } }, "Termin " + k + (fD(k) ? " · " + fD(k) : ""))),
     c.sessions < 20 ? h("button", { class: "chip", type: "button", title: "Nachholtermin hinzufügen", onclick: () => { iwSaveCourse(c, { sessions: c.sessions + 1 }); I.sess = c.sessions; paint(); } }, "+ Termin") : null));
   const here = sts.filter(s => iwHere(s.id, n)).length;
   const dateIn = h("input", { type: "date", value: dates[n] || "", "aria-label": "Datum Termin " + n, style: "min-width:0;flex:1", onchange: e => {
     const nd = { ...dates }; if (e.target.value) nd[n] = e.target.value; else delete nd[n]; iwSaveCourse(c, { dates: nd }); paint(); } });
   v.push(h("div", { class: "iwhead" }, h("div", null, h("b", null, "Termin " + n), " · " + here + " von " + sts.length + " da"), h("label", { class: "iwdate" }, "Datum", dateIn)));
+  v.push(iwRemarkBox(c, n));
   // Tick list for the selected session
   v.push(sts.length ? h("div", { class: "list" }, sts.map(s => {
     const m = iwMark(s.id, n), on = !!(m && m.present), total = iwTotal(s.id);
@@ -735,7 +736,7 @@ function viewIwCourse(id) {
     v.push(h("div", { class: "kicker" }, "Übersicht"));
     const cols = Array.from({ length: c.sessions }, (_, i) => i + 1);
     v.push(h("div", { class: "iwgrid" }, h("table", null,
-      h("thead", null, h("tr", null, h("th", null, "Name"), cols.map(k => h("th", { class: k === n ? "cur" : "" }, String(k), h("small", null, fD(k)))), h("th", null, "Σ"))),
+      h("thead", null, h("tr", null, h("th", null, "Name"), cols.map(k => h("th", { class: k === n ? "cur" : "", title: ((c.remarks || {})[k] || {}).t || null }, String(k) + ((c.remarks || {})[k] ? " 💬" : ""), h("small", null, fD(k)))), h("th", null, "Σ"))),
       h("tbody", null, sts.map(s => h("tr", null, h("th", null, [s.last_name, s.first_name].filter(Boolean).join(", ")),
         cols.map(k => h("td", { class: k === n ? "cur" : "" }, h("button", { type: "button", "aria-label": s.first_name + " Termin " + k, onclick: () => iwToggle(c, s, k) }, iwHere(s.id, k) ? "✓" : "·",
           (iwMark(s.id, k) || {}).note ? h("i", { class: "nb", title: iwMark(s.id, k).note }, "*") : null))),
@@ -772,6 +773,8 @@ async function iwExportCsv(c) {
     ["Nachname", "Vorname", "Klasse", "Schule", ...cols.map(k => "Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : "")), "Anwesend gesamt"],
     ...sts.map(s => [s.last_name, s.first_name, s.klasse || "", s.school || c.school || "", ...cols.map(k => cell(s.id, k)), iwTotal(s.id) + "/" + c.sessions]),
     ["", "", "", "Anwesend pro Termin", ...cols.map(k => iwHeld(c).has(k) ? String(sts.filter(s => iwHere(s.id, k)).length) : ""), ""]];
+  const rem = cols.filter(k => (c.remarks || {})[k]);
+  if (rem.length) lines.push([], ["Bemerkungen zu den Terminen"], ...rem.map(k => { const r = c.remarks[k]; return ["Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : ""), r.t, r.by || ""]; }));
   const csv = "\ufeff" + lines.map(l => l.map(q).join(";")).join("\r\n");
   const file = new File([csv], iwFileName(c, "csv"), { type: "text/csv" });
   // On phones the share sheet is the most reliable way to save/send the file; otherwise download it.
@@ -798,6 +801,7 @@ function iwPrint(c) {
     "</style></head><body><h1>Teilnehmerliste " + esc(c.name) + "</h1><p>" + esc([c.school, "Stand " + fDay.format(new Date())].filter(Boolean).join(" · ")) + "</p>" +
     "<table><thead><tr><th style=text-align:left>Name</th>" + cols.map(k => "<th>" + k + "<small>" + esc(dLong(k).slice(0, 6)) + "</small></th>").join("") + "<th>Σ</th></tr></thead><tbody>" + rows + "</tbody>" +
     "<tfoot><tr><th style=text-align:left>Anwesend</th>" + cols.map(k => "<td>" + (used(k) ? sts.filter(s => iwHere(s.id, k)).length : "") + "</td>").join("") + "<td></td></tr></tfoot></table>" +
+    (cols.some(k => (c.remarks || {})[k]) ? "<p style=\"margin:12px 0 0\"><b>Bemerkungen zu den Terminen</b></p><ul>" + cols.filter(k => (c.remarks || {})[k]).map(k => "<li><b>Termin " + k + (dLong(k) ? " (" + esc(dLong(k).slice(0, 6)) + ")" : "") + ":</b> " + esc(c.remarks[k].t).replace(/\n/g, "<br>") + (c.remarks[k].by ? " <i style=color:#666>– " + esc(c.remarks[k].by) + "</i>" : "") + "</li>").join("") + "</ul>" : "") +
     (notes.length ? "<p style=\"margin:12px 0 0\"><b>Notizen</b></p><ul>" + notes.map(([s, k, t]) => "<li>" + esc(nm(s)) + ", Termin " + k + (dLong(k) ? " (" + esc(dLong(k).slice(0, 6)) + ")" : "") + ": " + esc(t) + "</li>").join("") + "</ul>" : "") +
     "<script>setTimeout(()=>print(),300)<\/script></body></html>";
   const w = window.open("", "_blank");
@@ -805,6 +809,35 @@ function iwPrint(c) {
   w.document.open(); w.document.write(html); w.document.close();
 }
 const iwSub = (c, s) => [s.klasse ? "Kl. " + s.klasse : "", s.school && s.school !== c.school ? s.school : ""].filter(Boolean).join(" · ");
+/* General remark per session (injuries, observations, talks with the school ...) – stored in iw_courses.remarks via rpc iw_set_remark. */
+function iwRemarkBox(c, n) {
+  const I = state.iw, r = (c.remarks || {})[n];
+  const stamp = r ? "– " + (r.by || "") + (r.at ? ", " + new Date(r.at).toLocaleDateString("de-DE") + " " + fTime.format(new Date(r.at)) : "") : "";
+  if (I.remarkEdit !== n) return h("div", { class: "iwremark" + (r ? " has" : "") },
+    h("div", { class: "lbl" }, "Bemerkungen zum Termin " + n),
+    r ? h("div", { class: "txt" }, r.t) : h("div", { class: "sub" }, "Keine – z. B. Verletzungen, Auffälligkeiten, Rücksprache mit der Schule."),
+    r ? h("div", { class: "sub" }, stamp) : null,
+    h("div", { class: "actions", style: "margin-top:6px" }, h("button", { class: "btn small", type: "button", onclick: () => { I.remarkEdit = n; paint(); } }, r ? "Bearbeiten" : "+ Bemerkung")));
+  const f = h("form", { class: "box iwremark" },
+    h("label", { class: "f" }, "Bemerkungen zum Termin " + n,
+      h("textarea", { name: "t", rows: 4, maxlength: 2000, placeholder: "z. B. Verletzung (wer, was, Erste Hilfe), Auffälligkeiten, Rücksprache mit der Schule …" }, (r && r.t) || "")),
+    h("div", { class: "chips", style: "margin-top:6px" }, ["Verletzung: ", "Auffälligkeit: ", "Rücksprache Schule: ", "Material: "].map(t =>
+      h("button", { class: "chip", type: "button", onclick: () => { const ta = f.t; ta.value = (ta.value ? ta.value.replace(/\s*$/, "") + "\n" : "") + t; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }, t.replace(": ", "")))),
+    h("div", { class: "actions" }, h("button", { class: "btn cta small", type: "submit" }, "Speichern"),
+      h("button", { class: "btn small", type: "button", onclick: () => { I.remarkEdit = null; paint(); } }, "Abbrechen"),
+      r ? h("button", { class: "btn small danger", type: "button", onclick: () => { if (confirm("Bemerkung zu Termin " + n + " löschen?")) iwSaveRemark(c, n, ""); } }, "Löschen") : null));
+  f.addEventListener("submit", e => { e.preventDefault(); iwSaveRemark(c, n, f.t.value); });
+  setTimeout(() => { if (document.activeElement !== f.t) f.t.focus(); }, 0);
+  return f;
+}
+async function iwSaveRemark(c, n, text) {
+  const r = await sb.rpc("iw_set_remark", { p_course: c.id, p_session: n, p_text: text, p_by: state.me.name });
+  if (r.error) { toast("Speichern nicht möglich"); return; }
+  c.remarks = r.data || {}; state.iw.remarkEdit = null;
+  // A remark marks the session as held: take the date like a first tick does
+  if (text.trim() && !(c.dates || {})[n]) await iwSaveCourse(c, { dates: { ...(c.dates || {}), [n]: state.iw.day || todayKey() } });
+  toast(text.trim() ? "Bemerkung gespeichert" : "Bemerkung gelöscht"); paint();
+}
 function iwStudentAdd(c) {
   const f = h("form", { class: "box iwadd" },
     h("div", { class: "kicker", style: "margin:0" }, "Teilnehmer hinzufügen"),
