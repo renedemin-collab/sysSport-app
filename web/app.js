@@ -877,29 +877,28 @@ function iwPrint(c) {
   const info = [["Teilnehmer", D.sts.length], ["Termine", D.heldList.length + "<small>/" + c.sessions + "</small>"], ["Ø Anwesenheit", D.avg != null ? D.avg + "<small>%</small>" : "–"]];
   const list = (title, items) => items.length ? "<section><div class=kicker><span></span>" + title + "</div><ul>" + items.join("") + "</ul></section>" : "";
   const css = "@font-face{font-family:'Patua One';src:url(" + assetUrl("fonts/patua-one-latin-400-normal.woff2") + ") format('woff2')}" +
-    "@font-face{font-family:Outfit;font-weight:300;src:url(" + assetUrl("fonts/outfit-latin-300-normal.woff2") + ") format('woff2')}" +
-    "@font-face{font-family:Outfit;font-weight:400;src:url(" + assetUrl("fonts/outfit-latin-400-normal.woff2") + ") format('woff2')}" +
-    "@font-face{font-family:Outfit;font-weight:800;src:url(" + assetUrl("fonts/outfit-latin-800-normal.woff2") + ") format('woff2')}" +
+    "@font-face{font-family:Gilroy;font-weight:100 500;src:url(" + assetUrl("fonts/gilroy-light.woff2") + ") format('woff2')}" +
+    "@font-face{font-family:Gilroy;font-weight:600 900;src:url(" + assetUrl("fonts/gilroy-extrabold.woff2") + ") format('woff2')}" +
     "@page{size:A4 landscape;margin:11mm 12mm 12mm}*{box-sizing:border-box}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
-    "body{margin:0;padding:14px;font:300 10.5px/1.4 Outfit,system-ui,sans-serif;color:#1F1E1E;background:#fff}" +
+    "body{margin:0;padding:14px;font:300 10.5px/1.4 Gilroy,system-ui,sans-serif;color:#1F1E1E;background:#fff}" +
     "header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:3px solid #7F0002;padding-bottom:10px}" +
-    ".kicker{display:flex;align-items:center;gap:8px;font:800 9px/1 Outfit,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#7F0002}" +
+    ".kicker{display:flex;align-items:center;gap:8px;font:800 9px/1 Gilroy,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#7F0002}" +
     ".kicker span{display:inline-block;width:26px;height:5px;border-radius:3px;background:#7F0002}" +
-    "h1{margin:6px 0 2px;font:800 21px/1.1 Outfit,sans-serif;text-transform:uppercase;letter-spacing:.02em;color:#030304}" +
+    "h1{margin:6px 0 2px;font:800 21px/1.1 Gilroy,sans-serif;text-transform:uppercase;letter-spacing:.02em;color:#030304}" +
     ".meta{font-size:11px;color:#1F1E1E}.logo{height:62px;width:auto;flex:none}" +
     ".info{display:flex;gap:26px;margin:10px 0 12px}.info div{display:flex;align-items:center;gap:8px}" +
     ".info b{font:400 24px/1 'Patua One',Georgia,serif;color:#030304;border-right:3px solid #7F0002;padding-right:8px}.info b small{font-size:13px;color:#6E6D6D}" +
-    ".info span{font:800 8.5px/1.2 Outfit,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#6E6D6D}" +
+    ".info span{font:800 8.5px/1.2 Gilroy,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#6E6D6D}" +
     "table{border-collapse:collapse;width:100%;table-layout:fixed}" +
-    "thead th{background:#7F0002;color:#fff;font:800 9px/1.2 Outfit,sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:6px 2px;text-align:center}" +
-    "thead th small{display:block;font:400 8.5px/1.2 Outfit,sans-serif;letter-spacing:0;opacity:.9;margin-top:2px}" +
+    "thead th{background:#7F0002;color:#fff;font:800 9px/1.2 Gilroy,sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:6px 2px;text-align:center}" +
+    "thead th small{display:block;font:400 8.5px/1.2 Gilroy,sans-serif;letter-spacing:0;opacity:.9;margin-top:2px}" +
     "thead th:first-child{width:22%;text-align:left;padding-left:8px}thead th.sum{width:5%}" +
     "tbody th{text-align:left;font-weight:400;padding:5px 8px;font-size:10.5px}tbody th b{font-weight:800;color:#030304}tbody th small{display:block;font-size:8.5px;color:#6E6D6D}" +
     "td{text-align:center;padding:3px 2px;border-left:1px solid #E7E6E6;vertical-align:middle}" +
     "tbody tr{border-bottom:1px solid #D9D8D8}tr.z{background:#F3F2F2}" +
     ".ok{color:#7F0002;font-weight:800;font-size:13px}td i{display:block;font-size:7.5px;line-height:1.15;color:#1F1E1E;font-style:italic;overflow-wrap:anywhere;hyphens:auto}" +
     "td.sum{font:400 13px/1 'Patua One',Georgia,serif;color:#030304}" +
-    "tfoot th,tfoot td{border-top:2px solid #030304;padding:6px 2px;font:800 10px/1 Outfit,sans-serif;color:#030304}tfoot th{text-align:left;padding-left:8px;letter-spacing:.1em;text-transform:uppercase;font-size:8.5px}" +
+    "tfoot th,tfoot td{border-top:2px solid #030304;padding:6px 2px;font:800 10px/1 Gilroy,sans-serif;color:#030304}tfoot th{text-align:left;padding-left:8px;letter-spacing:.1em;text-transform:uppercase;font-size:8.5px}" +
     "section{margin-top:14px;break-inside:avoid}ul{margin:6px 0 0;padding:0;list-style:none;columns:2;column-gap:24px}" +
     "li{break-inside:avoid;padding:4px 0 4px 10px;border-left:3px solid #B3B2B2;margin-bottom:5px}li b{font-weight:800;color:#030304}li em{color:#6E6D6D}" +
     "footer{display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding-top:8px;border-top:1px solid #B3B2B2;font-size:8.5px;color:#6E6D6D}footer img{height:22px}" +

@@ -3,3 +3,6 @@
 @font-face{font-family:"Outfit";font-style:normal;font-weight:400;font-display:swap;src:url(fonts/outfit-latin-400-normal.woff2) format("woff2")}
 @font-face{font-family:"Outfit";font-style:normal;font-weight:600;font-display:swap;src:url(fonts/outfit-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:"Outfit";font-style:normal;font-weight:800;font-display:swap;src:url(fonts/outfit-latin-800-normal.woff2) format("woff2")}
+/* Gilroy (licensed, sysSport CI) – used in the exports */
+@font-face{font-family:"Gilroy";font-style:normal;font-weight:100 500;font-display:swap;src:url(fonts/gilroy-light.woff2) format("woff2")}
+@font-face{font-family:"Gilroy";font-style:normal;font-weight:600 900;font-display:swap;src:url(fonts/gilroy-extrabold.woff2) format("woff2")}
