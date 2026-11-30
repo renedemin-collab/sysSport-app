@@ -554,7 +554,7 @@ async function loadIw() {
   const [c, s, m] = await Promise.all([
     sb.from("iw_courses").select("*").order("archived").order("name"),
     sb.from("iw_students").select("*").order("last_name").order("first_name"),
-    sb.from("iw_marks").select("course_id, student_id, session, present, by_name, at")]);
+    sb.from("iw_marks").select("course_id, student_id, session, present, note, by_name, at")]);
   if (c.error || s.error || m.error) { I.err = "Teilnehmerlisten konnten nicht geladen werden."; bgPaint(); return; }
   I.courses = c.data || []; I.students = s.data || []; I.marks = m.data || []; I.loaded = true; I.err = null; bgPaint();
 }
@@ -562,6 +562,8 @@ const iwCourse = id => state.iw.courses.find(c => c.id === id);
 const iwStudents = cid => state.iw.students.filter(s => s.course_id === cid)
   .sort((a, b) => (a.last_name || "").localeCompare(b.last_name || "", "de") || a.first_name.localeCompare(b.first_name, "de"));
 const iwMark = (sid, n) => state.iw.marks.find(m => m.student_id === sid && m.session === n);
+const iwHere = (sid, n) => { const m = iwMark(sid, n); return !!(m && m.present); };
+const iwTotal = sid => state.iw.marks.filter(x => x.student_id === sid && x.present).length;
 const iwHeld = c => { const ns = new Set(state.iw.marks.filter(m => m.course_id === c.id).map(m => m.session)); Object.keys(c.dates || {}).forEach(k => ns.add(+k)); return ns; };
 // Calendar appointment -> course (by the course's match text) and the session that belongs to that day
 function iwForAppointment(w) {
@@ -581,18 +583,42 @@ async function iwSaveCourse(c, patch) {
 }
 async function iwToggle(c, st, n) {
   const k = st.id + "|" + n; if (state.saving[k]) return;
+  const cur = iwMark(st.id, n), present = !(cur && cur.present);
+  await iwWrite(c, st, n, present, cur ? cur.note || null : null, k);
+}
+// One row per student and session: present and/or an optional note. Without both the row is removed.
+async function iwWrite(c, st, n, present, note, key) {
+  const k = key || st.id + "|" + n; state.saving[k] = true;
   const cur = iwMark(st.id, n);
-  state.saving[k] = true;
-  if (cur) state.iw.marks = state.iw.marks.filter(m => m !== cur);
-  else state.iw.marks.push({ course_id: c.id, student_id: st.id, session: n, present: true, by_name: state.me.name, at: new Date().toISOString() });
+  state.iw.marks = state.iw.marks.filter(m => m !== cur);
+  const keep = present || !!note;
+  if (keep) state.iw.marks.push({ course_id: c.id, student_id: st.id, session: n, present, note, by_name: state.me.name, at: new Date().toISOString() });
   paint();
-  const r = cur ? await sb.from("iw_marks").delete().eq("student_id", st.id).eq("session", n)
-    : await sb.from("iw_marks").upsert({ course_id: c.id, student_id: st.id, session: n, present: true, by_name: state.me.name });
+  const r = keep ? await sb.from("iw_marks").upsert({ course_id: c.id, student_id: st.id, session: n, present, note, by_name: state.me.name })
+    : await sb.from("iw_marks").delete().eq("student_id", st.id).eq("session", n);
   delete state.saving[k];
-  if (r.error) { toast("Speichern nicht möglich"); loadIw(); return; }
-  // First tick of a session without date: take today's date (or the appointment's date it was opened from)
-  if (!cur && !(c.dates || {})[n]) await iwSaveCourse(c, { dates: { ...(c.dates || {}), [n]: state.iw.day || todayKey() } });
-  paint();
+  if (r.error) { toast("Speichern nicht möglich"); loadIw(); return false; }
+  // First entry of a session without date: take today's date (or the appointment's date it was opened from)
+  if (keep && !(c.dates || {})[n]) await iwSaveCourse(c, { dates: { ...(c.dates || {}), [n]: state.iw.day || todayKey() } });
+  paint(); return true;
+}
+function iwNoteEdit(c, s, n) {
+  const m = iwMark(s.id, n);
+  const f = h("form", { class: "box iwnote" },
+    h("label", { class: "f" }, "Notiz zu " + s.first_name + " · Termin " + n + " (optional)",
+      h("input", { type: "text", name: "nt", maxlength: 300, value: (m && m.note) || "", placeholder: "z. B. entschuldigt, kam später, Elterngespräch …", autocomplete: "off" })),
+    h("div", { class: "chips", style: "margin-top:6px" }, ["entschuldigt", "krank", "kam später", "ging früher"].map(t =>
+      h("button", { class: "chip", type: "button", onclick: () => { f.nt.value = t; } }, t))),
+    h("div", { class: "actions" }, h("button", { class: "btn cta small", type: "submit" }, "Notiz speichern"),
+      h("button", { class: "btn small", type: "button", onclick: () => { state.iw.noteFor = null; paint(); } }, "Abbrechen"),
+      m && m.note ? h("button", { class: "btn small danger", type: "button", onclick: async () => { state.iw.noteFor = null; await iwWrite(c, s, n, !!(m && m.present), null); } }, "Notiz löschen") : null));
+  f.addEventListener("submit", async e => {
+    e.preventDefault(); state.iw.noteFor = null;
+    const cur = iwMark(s.id, n);
+    if (await iwWrite(c, s, n, !!(cur && cur.present), f.nt.value.trim() || null)) toast("Notiz gespeichert");
+  });
+  setTimeout(() => { const i = f.querySelector("input"); if (i && document.activeElement !== i) i.focus(); }, 0);
+  return f;
 }
 function iwOpen(c, n, day) { state.iw.sess = n || null; state.iw.day = day || null; location.hash = "#iw/" + c.id; }
 function iwButton(w) {
@@ -659,22 +685,25 @@ function viewIwCourse(id) {
   // Session picker
   v.push(h("div", { class: "chips", role: "group", "aria-label": "Termin" },
     Array.from({ length: c.sessions }, (_, i) => i + 1).map(k => h("button", { class: "chip" + (iwHeld(c).has(k) ? " done" : ""), type: "button", "aria-pressed": k === n ? "true" : "false",
-      onclick: () => { I.sess = k; I.day = null; paint(); } }, "Termin " + k + (fD(k) ? " · " + fD(k) : ""))),
+      onclick: () => { I.sess = k; I.day = null; I.noteFor = null; paint(); } }, "Termin " + k + (fD(k) ? " · " + fD(k) : ""))),
     c.sessions < 20 ? h("button", { class: "chip", type: "button", title: "Nachholtermin hinzufügen", onclick: () => { iwSaveCourse(c, { sessions: c.sessions + 1 }); I.sess = c.sessions; paint(); } }, "+ Termin") : null));
-  const here = sts.filter(s => iwMark(s.id, n)).length;
+  const here = sts.filter(s => iwHere(s.id, n)).length;
   const dateIn = h("input", { type: "date", value: dates[n] || "", "aria-label": "Datum Termin " + n, style: "min-width:0;flex:1", onchange: e => {
     const nd = { ...dates }; if (e.target.value) nd[n] = e.target.value; else delete nd[n]; iwSaveCourse(c, { dates: nd }); paint(); } });
   v.push(h("div", { class: "iwhead" }, h("div", null, h("b", null, "Termin " + n), " · " + here + " von " + sts.length + " da"), h("label", { class: "iwdate" }, "Datum", dateIn)));
   // Tick list for the selected session
   v.push(sts.length ? h("div", { class: "list" }, sts.map(s => {
-    const m = iwMark(s.id, n), total = state.iw.marks.filter(x => x.student_id === s.id).length;
+    const m = iwMark(s.id, n), on = !!(m && m.present), total = iwTotal(s.id);
     if (I.editStudent === s.id) return iwStudentEdit(c, s);
-    return h("div", { class: "iwrow" + (m ? " on" : "") },
-      h("button", { class: "iwtick", type: "button", "aria-pressed": m ? "true" : "false", disabled: !!state.saving[s.id + "|" + n], onclick: () => iwToggle(c, s, n) },
-        h("span", { class: "box" }, m ? "✓" : ""),
-        h("span", { class: "nm" }, h("b", null, [s.last_name, s.first_name].filter(Boolean).join(", ")), s.school && s.school !== c.school ? h("small", null, s.school) : null),
+    const row = h("div", { class: "iwrow" + (on ? " on" : "") },
+      h("button", { class: "iwtick", type: "button", "aria-pressed": on ? "true" : "false", disabled: !!state.saving[s.id + "|" + n], onclick: () => iwToggle(c, s, n) },
+        h("span", { class: "box" }, on ? "✓" : ""),
+        h("span", { class: "nm" }, h("b", null, [s.last_name, s.first_name].filter(Boolean).join(", ")), s.school && s.school !== c.school ? h("small", null, s.school) : null,
+          m && m.note ? h("small", { class: "iwnotetxt" }, "📝 " + m.note) : null),
         h("span", { class: "cnt" }, total + "/" + c.sessions)),
-      h("button", { class: "iwmore", type: "button", "aria-label": "Bearbeiten", onclick: () => { I.editStudent = s.id; paint(); } }, "✎"));
+      h("button", { class: "iwmore" + (m && m.note ? " has" : ""), type: "button", "aria-label": "Notiz zu Termin " + n, title: "Notiz", onclick: () => { I.noteFor = I.noteFor === s.id ? null : s.id; paint(); } }, "📝"),
+      h("button", { class: "iwmore", type: "button", "aria-label": "Teilnehmer bearbeiten", onclick: () => { I.editStudent = s.id; paint(); } }, "✎"));
+    return I.noteFor === s.id ? h("div", null, row, iwNoteEdit(c, s, n)) : row;
   })) : h("p", { class: "empty" }, "Noch keine Teilnehmer – unten hinzufügen."));
   v.push(iwStudentAdd(c));
   // Overview grid
@@ -684,10 +713,15 @@ function viewIwCourse(id) {
     v.push(h("div", { class: "iwgrid" }, h("table", null,
       h("thead", null, h("tr", null, h("th", null, "Name"), cols.map(k => h("th", { class: k === n ? "cur" : "" }, String(k), h("small", null, fD(k)))), h("th", null, "Σ"))),
       h("tbody", null, sts.map(s => h("tr", null, h("th", null, [s.last_name, s.first_name].filter(Boolean).join(", ")),
-        cols.map(k => h("td", { class: k === n ? "cur" : "" }, h("button", { type: "button", "aria-label": s.first_name + " Termin " + k, onclick: () => iwToggle(c, s, k) }, iwMark(s.id, k) ? "✓" : "·"))),
-        h("td", null, String(state.iw.marks.filter(x => x.student_id === s.id).length))))))));
+        cols.map(k => h("td", { class: k === n ? "cur" : "" }, h("button", { type: "button", "aria-label": s.first_name + " Termin " + k, onclick: () => iwToggle(c, s, k) }, iwHere(s.id, k) ? "✓" : "·",
+          (iwMark(s.id, k) || {}).note ? h("i", { class: "nb", title: iwMark(s.id, k).note }, "*") : null))),
+        h("td", null, String(iwTotal(s.id)))))))));
+    if (state.iw.marks.some(m => m.course_id === c.id && m.note)) v.push(h("p", { class: "sub" }, "* = Notiz vorhanden (in der Liste oben beim Termin sichtbar und im Export)."));
   }
   // Course settings
+  v.push(h("div", { class: "kicker" }, "Export"), h("div", { class: "actions" },
+    h("button", { class: "btn small", type: "button", disabled: !sts.length, onclick: () => iwExportCsv(c) }, "Excel / CSV"),
+    h("button", { class: "btn small", type: "button", disabled: !sts.length, onclick: () => iwPrint(c) }, "Drucken / PDF")));
   v.push(I.edit ? iwCourseForm(c) : null);
   v.push(h("div", { class: "actions" },
     h("button", { class: "btn small", type: "button", onclick: () => { I.edit = !I.edit; paint(); } }, I.edit ? "Bearbeiten schließen" : "Liste bearbeiten"),
@@ -697,6 +731,51 @@ function viewIwCourse(id) {
       const r = await sb.from("iw_courses").delete().eq("id", c.id); if (r.error) { toast("Löschen nicht möglich"); return; }
       I.courses = I.courses.filter(x => x.id !== c.id); state.wsTab = "listen"; location.hash = "#schulen"; toast("Gelöscht"); } }, "Liste löschen") : null));
   return v;
+}
+/* Export: CSV for Excel (semicolon, UTF-8 BOM) and a print view (save as PDF via the print dialog). */
+function iwExportData(c) {
+  const sts = iwStudents(c.id), dates = c.dates || {};
+  const cols = Array.from({ length: c.sessions }, (_, i) => i + 1);
+  const dLong = k => dates[k] ? dates[k].slice(8, 10) + "." + dates[k].slice(5, 7) + "." + dates[k].slice(0, 4) : "";
+  const cell = (sid, k) => { const m = iwMark(sid, k); if (!m) return ""; return (m.present ? "x" : "") + (m.note ? (m.present ? " – " : "") + m.note : ""); };
+  return { sts, cols, dLong, cell };
+}
+const iwFileName = (c, ext) => ("Teilnehmerliste " + c.name).replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/Ä/g, "Ae").replace(/Ö/g, "Oe").replace(/Ü/g, "Ue").replace(/ß/g, "ss").replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").slice(0, 80) + "_" + todayKey() + "." + ext;
+async function iwExportCsv(c) {
+  const { sts, cols, dLong, cell } = iwExportData(c);
+  const q = v => { const t = String(v == null ? "" : v); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const lines = [["Kurs", c.name], ["Schule", c.school || ""], ["Stand", fDay.format(new Date()) + " " + fTime.format(new Date())], [],
+    ["Nachname", "Vorname", "Schule", ...cols.map(k => "Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : "")), "Anwesend gesamt"],
+    ...sts.map(s => [s.last_name, s.first_name, s.school || c.school || "", ...cols.map(k => cell(s.id, k)), iwTotal(s.id) + "/" + c.sessions]),
+    ["", "", "Anwesend pro Termin", ...cols.map(k => String(sts.filter(s => iwHere(s.id, k)).length)), ""]];
+  const csv = "\ufeff" + lines.map(l => l.map(q).join(";")).join("\r\n");
+  const file = new File([csv], iwFileName(c, "csv"), { type: "text/csv" });
+  // On phones the share sheet is the most reliable way to save/send the file; otherwise download it.
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && (IS_IOS || IS_ANDROID)) {
+    try { await navigator.share({ files: [file], title: "Teilnehmerliste " + c.name }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; a.style.display = "none"; document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+function iwPrint(c) {
+  const { sts, cols, dLong, cell } = iwExportData(c);
+  const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+  const notes = [];
+  const rows = sts.map(s => "<tr><th>" + esc([s.last_name, s.first_name].filter(Boolean).join(", ")) + (s.school && s.school !== c.school ? "<br><small>" + esc(s.school) + "</small>" : "") + "</th>" +
+    cols.map(k => { const m = iwMark(s.id, k); if (m && m.note) notes.push([s, k, m.note]); return "<td>" + (m && m.present ? "✓" : "") + (m && m.note ? "<sup>" + notes.length + "</sup>" : "") + "</td>"; }).join("") +
+    "<td><b>" + iwTotal(s.id) + "</b></td></tr>").join("");
+  const html = "<!doctype html><html lang=de><head><meta charset=utf-8><title>" + esc(iwFileName(c, "pdf")) + "</title><style>" +
+    "body{font:12px/1.35 system-ui,sans-serif;margin:16px;color:#000}h1{font-size:18px;margin:0 0 2px}p{margin:0 0 10px;color:#444}" +
+    "table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:4px 5px;text-align:center}tbody th{text-align:left;font-weight:600}" +
+    "thead th small{display:block;font-weight:400;font-size:10px}td sup{color:#7F0002}ol{margin:12px 0 0;padding-left:20px}@page{size:A4 landscape;margin:12mm}" +
+    "</style></head><body><h1>Teilnehmerliste " + esc(c.name) + "</h1><p>" + esc([c.school, "Stand " + fDay.format(new Date())].filter(Boolean).join(" · ")) + "</p>" +
+    "<table><thead><tr><th style=text-align:left>Name</th>" + cols.map(k => "<th>" + k + "<small>" + esc(dLong(k).slice(0, 6)) + "</small></th>").join("") + "<th>Σ</th></tr></thead><tbody>" + rows + "</tbody>" +
+    "<tfoot><tr><th style=text-align:left>Anwesend</th>" + cols.map(k => "<td>" + sts.filter(s => iwHere(s.id, k)).length + "</td>").join("") + "<td></td></tr></tfoot></table>" +
+    (notes.length ? "<ol>" + notes.map(([s, k, t]) => "<li>" + esc(s.first_name + " " + (s.last_name || "")) + ", Termin " + k + ": " + esc(t) + "</li>").join("") + "</ol>" : "") +
+    "<script>setTimeout(()=>print(),300)<\/script></body></html>";
+  const w = window.open("", "_blank");
+  if (!w) { toast("Bitte Pop-ups für die App erlauben"); return; }
+  w.document.open(); w.document.write(html); w.document.close();
 }
 function iwStudentAdd(c) {
   const f = h("form", { class: "box iwadd" },
