@@ -629,6 +629,27 @@ function iwButton(w) {
   return h("div", { class: "actions" }, h("button", { class: "btn small", type: "button", onclick: () => {
     state.iw.draft = { name: iwMatchText(w.title), match: iwMatchText(w.title).replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim(), school: "", sessions: 12 }; state.wsTab = "listen"; location.hash = "#schulen"; paint(); } }, "Teilnehmerliste anlegen"));
 }
+/* After 12 months in the archive the admin is asked whether a list can be deleted (no automatic deletion). */
+const iwDue = () => state.iw.courses.filter(c => c.archived && c.review_at && Date.parse(c.review_at) <= Date.now());
+function iwReviewBox() {
+  if (!isAdmin()) return null;
+  const due = iwDue(); if (!due.length) return null;
+  const fM = new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" });
+  return h("div", { class: "note iwreview" },
+    h("b", null, "Datenschutz: " + (due.length === 1 ? "1 archivierte Teilnehmerliste ist" : due.length + " archivierte Teilnehmerlisten sind") + " älter als 12 Monate."),
+    h("div", { class: "sub", style: "margin:4px 0 8px" }, "Werden sie noch gebraucht (z. B. als Nachweis)? Sonst bitte löschen."),
+    due.map(c => h("div", { class: "iwrev" },
+      h("div", null, h("div", { class: "ttl" }, c.name), h("div", { class: "sub" }, (iwStudents(c.id).length) + " Teilnehmer · archiviert " + (c.archived_at ? fM.format(new Date(c.archived_at)) : ""))),
+      h("div", { class: "actions", style: "margin-top:6px" },
+        h("button", { class: "btn small", type: "button", onclick: () => iwExportCsv(c) }, "Vorher exportieren"),
+        h("button", { class: "btn small", type: "button", onclick: async () => {
+          const next = new Date(); next.setFullYear(next.getFullYear() + 1);
+          await iwSaveCourse(c, { review_at: next.toISOString() }); toast("Behalten – in 12 Monaten wieder nachfragen"); paint(); } }, "Behalten (in 12 Monaten wieder fragen)"),
+        h("button", { class: "btn small danger", type: "button", onclick: async () => {
+          if (!confirm("Liste „" + c.name + "“ mit allen Teilnehmern und Häkchen endgültig löschen?")) return;
+          const r = await sb.from("iw_courses").delete().eq("id", c.id); if (r.error) { toast("Löschen nicht möglich"); return; }
+          state.iw.courses = state.iw.courses.filter(x => x.id !== c.id); toast("Gelöscht"); paint(); } }, "Löschen")))));
+}
 function iwTabs() {
   return h("div", { class: "chips", role: "group", "aria-label": "Ansicht" }, [["termine", "Termine & Anfragen"], ["listen", "Teilnehmerlisten"]].map(([k, l]) =>
     h("button", { class: "chip", type: "button", "aria-pressed": state.wsTab === k ? "true" : "false", onclick: () => { state.wsTab = k; paint(); } }, l)));
@@ -658,6 +679,7 @@ function viewIwList() {
   const I = state.iw, v = [];
   if (I.err) v.push(h("p", { class: "note err" }, I.err));
   if (!I.loaded) { v.push(h("p", { class: "sub" }, "Lade …")); return v; }
+  v.push(iwReviewBox());
   if (I.form || I.draft) v.push(iwCourseForm(null));
   else v.push(h("div", { class: "actions", style: "margin-top:12px" }, h("button", { class: "btn cta", type: "button", onclick: () => { I.form = true; paint(); } }, "+ Neue Teilnehmerliste")));
   const list = I.courses.filter(c => !!c.archived === !!I.showArch);
@@ -667,7 +689,7 @@ function viewIwList() {
     return h("a", { class: "lead iwcard", href: "#iw/" + c.id },
       h("div", { class: "head" }, h("div", { style: "min-width:0" }, h("div", { class: "ttl" }, c.name), c.school ? h("div", { class: "sub" }, c.school) : null),
         h("span", { class: "pill ok" }, held + "/" + c.sessions)),
-      h("div", { class: "sub" }, n + (n === 1 ? " Teilnehmer" : " Teilnehmer") + (c.match ? " · mit Kalender verknüpft" : "")));
+      h("div", { class: "sub" }, n + " Teilnehmer" + (c.archived && c.archived_at ? " · archiviert am " + new Date(c.archived_at).toLocaleDateString("de-DE") : c.match ? " · mit Kalender verknüpft" : "")));
   })) : h("p", { class: "empty" }, I.showArch ? "Keine archivierten Listen." : "Noch keine Teilnehmerliste. Leg eine an – oder tippe bei einem Inner-Warrior-Termin auf „Teilnehmerliste anlegen“."));
   v.push(h("div", { class: "actions" }, h("button", { class: "btn small", type: "button", onclick: () => { I.showArch = !I.showArch; paint(); } }, I.showArch ? "Laufende Kurse zeigen" : "Archiv zeigen")));
   return v;
@@ -725,7 +747,7 @@ function viewIwCourse(id) {
   v.push(I.edit ? iwCourseForm(c) : null);
   v.push(h("div", { class: "actions" },
     h("button", { class: "btn small", type: "button", onclick: () => { I.edit = !I.edit; paint(); } }, I.edit ? "Bearbeiten schließen" : "Liste bearbeiten"),
-    h("button", { class: "btn small", type: "button", onclick: async () => { await iwSaveCourse(c, { archived: !c.archived }); toast(c.archived ? "Archiviert" : "Wieder aktiv"); paint(); } }, c.archived ? "Aus Archiv holen" : "Kurs abschließen (archivieren)"),
+    h("button", { class: "btn small", type: "button", onclick: async () => { await iwSaveCourse(c, { archived: !c.archived }); toast(c.archived ? "Archiviert" : "Wieder aktiv"); paint(); loadIw(); } }, c.archived ? "Aus Archiv holen" : "Kurs abschließen (archivieren)"),
     isAdmin() ? h("button", { class: "btn small danger", type: "button", onclick: async () => {
       if (!confirm("Liste „" + c.name + "“ mit allen Teilnehmern und Häkchen endgültig löschen?")) return;
       const r = await sb.from("iw_courses").delete().eq("id", c.id); if (r.error) { toast("Löschen nicht möglich"); return; }
@@ -915,7 +937,8 @@ function viewHeute() {
   const trialsToday = (tr || []).filter(l => l.date === t && l.status !== "Abgesagt");
   const wsToday = (ws || []).filter(w => dayKey(w.s) === t || (w.allDay && w.s <= now && w.e > now));
   const v = [h("h1", null, "Hallo " + ((state.me && state.me.name) || "") + "!"), h("p", { class: "sub", style: "margin:6px 0 0" }, fDayLong.format(new Date()))];
-  v.push(zeitButton(), makeAlert());
+  v.push(zeitButton(), makeAlert(), isAdmin() && iwDue().length ? h("a", { class: "note", href: "#schulen", style: "display:block;margin-top:12px;text-decoration:none", onclick: () => { state.wsTab = "listen"; } },
+    "🗂️ " + iwDue().length + (iwDue().length === 1 ? " archivierte Teilnehmerliste ist" : " archivierte Teilnehmerlisten sind") + " älter als 12 Monate – behalten oder löschen?") : null);
   if (haCfg() && hasArea("check")) v.push(h("a", { class: "btn big checkbtn", href: "#gym" }, "Feierabend-Check", haOpenCount() != null ? h("span", { class: "badge2" }, haOpenCount() ? haOpenCount() + " offen" : "✓ erledigt") : null));
   const backlog = Object.values(state.att).filter(a => !a.done).sort((x, y) => x.s - y.s);
   if (isAdmin() && backlog.length) { v.push(h("div", { class: "kicker" }, "Von Trainern abgehakt – in Virtuagym nachtragen", h("span", { class: "cnt" }, String(backlog.length)))); v.push(h("div", { class: "list" }, backlog.map(backlogCard))); }

@@ -272,3 +272,6 @@ form.box input{min-width:0}
 .iwmore.has{border-color:var(--accent);color:var(--fg)}
 .iwnote{margin:6px 0 4px}
 .iwgrid td .nb{font-style:normal;color:var(--accent);font-weight:800;margin-left:-6px}
+.iwreview{border-left:4px solid var(--accent)}
+.iwrev{padding:10px 0;border-top:1px solid var(--line)}
+.iwrev .ttl{font-weight:700}
