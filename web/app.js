@@ -886,8 +886,8 @@ function iwPrint(c) {
     ".kicker span{display:inline-block;width:26px;height:5px;border-radius:3px;background:#7F0002}" +
     "h1{margin:6px 0 2px;font:800 21px/1.1 Gilroy,sans-serif;text-transform:uppercase;letter-spacing:.02em;color:#030304}" +
     ".meta{font-size:11px;color:#1F1E1E}.logo{height:62px;width:auto;flex:none}" +
-    ".info{display:flex;gap:26px;margin:10px 0 12px}.info div{display:flex;align-items:center;gap:8px}" +
-    ".info b{font:400 24px/1 'Patua One',Georgia,serif;color:#030304;border-right:3px solid #7F0002;padding-right:8px}.info b small{font-size:13px;color:#6E6D6D}" +
+    ".info{display:flex;gap:26px;margin:10px 0 12px}.info div{display:flex;align-items:center;gap:8px;border-left:3px solid #7F0002;padding-left:8px}" +
+    ".info b{font:400 24px/1 'Patua One',Georgia,serif;color:#030304}.info b small{font-size:13px;color:#6E6D6D}" +
     ".info span{font:800 8.5px/1.2 Gilroy,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#6E6D6D}" +
     "table{border-collapse:collapse;width:100%;table-layout:fixed}" +
     "thead th{background:#7F0002;color:#fff;font:800 9px/1.2 Gilroy,sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:6px 2px;text-align:center}" +
