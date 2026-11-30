@@ -643,7 +643,7 @@ function iwReviewBox() {
     due.map(c => h("div", { class: "iwrev" },
       h("div", null, h("div", { class: "ttl" }, c.name), h("div", { class: "sub" }, (iwStudents(c.id).length) + " Teilnehmer · archiviert " + (c.archived_at ? fM.format(new Date(c.archived_at)) : ""))),
       h("div", { class: "actions", style: "margin-top:6px" },
-        h("button", { class: "btn small", type: "button", onclick: () => iwExportCsv(c) }, "Vorher exportieren"),
+        h("button", { class: "btn small", type: "button", onclick: () => iwExportXlsx(c) }, "Vorher exportieren"),
         h("button", { class: "btn small", type: "button", onclick: async () => {
           const next = new Date(); next.setFullYear(next.getFullYear() + 1);
           await iwSaveCourse(c, { review_at: next.toISOString() }); toast("Behalten – in 12 Monaten wieder nachfragen"); paint(); } }, "Behalten (in 12 Monaten wieder fragen)"),
@@ -745,7 +745,7 @@ function viewIwCourse(id) {
   }
   // Course settings
   v.push(h("div", { class: "kicker" }, "Export"), h("div", { class: "actions" },
-    h("button", { class: "btn small", type: "button", disabled: !sts.length, onclick: () => iwExportCsv(c) }, "Excel / CSV"),
+    h("button", { class: "btn small", type: "button", disabled: !sts.length || !!state.busy.xlsx, onclick: () => iwExportXlsx(c) }, state.busy.xlsx ? "Excel wird erstellt …" : "Excel"),
     h("button", { class: "btn small", type: "button", disabled: !sts.length, onclick: () => iwPrint(c) }, "Drucken / PDF")));
   v.push(I.edit ? iwCourseForm(c) : null);
   v.push(h("div", { class: "actions" },
@@ -757,56 +757,168 @@ function viewIwCourse(id) {
       I.courses = I.courses.filter(x => x.id !== c.id); state.wsTab = "listen"; location.hash = "#schulen"; toast("Gelöscht"); } }, "Liste löschen") : null));
   return v;
 }
-/* Export: CSV for Excel (semicolon, UTF-8 BOM) and a print view (save as PDF via the print dialog). */
+/* Export in sysSport CI (light mode): Excel (.xlsx with logo and colours, ExcelJS loaded on demand) and a print view (save as PDF). */
+const CI = { black: "030304", graphit: "1F1E1E", red: "7F0002", grey: "B3B2B2", light: "F3F2F2", white: "FFFFFF" };
 function iwExportData(c) {
   const sts = iwStudents(c.id), dates = c.dates || {};
   const cols = Array.from({ length: c.sessions }, (_, i) => i + 1);
   const dLong = k => dates[k] ? dates[k].slice(8, 10) + "." + dates[k].slice(5, 7) + "." + dates[k].slice(0, 4) : "";
-  const cell = (sid, k) => { const m = iwMark(sid, k); if (!m) return ""; return (m.present ? "x" : "") + (m.note ? (m.present ? " – " : "") + m.note : ""); };
-  return { sts, cols, dLong, cell };
+  const dShort = k => dates[k] ? dates[k].slice(8, 10) + "." + dates[k].slice(5, 7) + "." : "";
+  const held = iwHeld(c);
+  const heldList = cols.filter(k => held.has(k));
+  const ds = Object.values(dates).filter(Boolean).sort();
+  const period = ds.length ? dLongStr(ds[0]) + (ds.length > 1 ? " – " + dLongStr(ds[ds.length - 1]) : "") : "";
+  const perSession = k => sts.filter(s => iwHere(s.id, k)).length;
+  const avg = heldList.length && sts.length ? Math.round(100 * heldList.reduce((a, k) => a + perSession(k), 0) / (heldList.length * sts.length)) : null;
+  const nm = s => [s.first_name, s.last_name].filter(Boolean).join(" ");
+  const nmList = s => [s.last_name, s.first_name].filter(Boolean).join(", ");
+  const remarks = cols.filter(k => (c.remarks || {})[k]).map(k => ({ k, ...c.remarks[k] }));
+  const notes = [];
+  sts.forEach(s => cols.forEach(k => { const m = iwMark(s.id, k); if (m && m.note) notes.push({ s, k, t: m.note }); }));
+  notes.sort((a, b) => a.k - b.k);
+  return { sts, cols, dLong, dShort, held, heldList, period, perSession, avg, nm, nmList, remarks, notes };
 }
+const dLongStr = d => d.slice(8, 10) + "." + d.slice(5, 7) + "." + d.slice(0, 4);
 const iwFileName = (c, ext) => ("Teilnehmerliste " + c.name).replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/Ä/g, "Ae").replace(/Ö/g, "Oe").replace(/Ü/g, "Ue").replace(/ß/g, "ss").replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").slice(0, 80) + "_" + todayKey() + "." + ext;
-async function iwExportCsv(c) {
-  const { sts, cols, dLong, cell } = iwExportData(c);
-  const q = v => { const t = String(v == null ? "" : v); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const lines = [["Kurs", c.name], ["Schule", c.school || ""], ["Stand", fDay.format(new Date()) + " " + fTime.format(new Date())], [],
-    ["Nachname", "Vorname", "Klasse", "Schule", ...cols.map(k => "Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : "")), "Anwesend gesamt"],
-    ...sts.map(s => [s.last_name, s.first_name, s.klasse || "", s.school || c.school || "", ...cols.map(k => cell(s.id, k)), iwTotal(s.id) + "/" + c.sessions]),
-    ["", "", "", "Anwesend pro Termin", ...cols.map(k => iwHeld(c).has(k) ? String(sts.filter(s => iwHere(s.id, k)).length) : ""), ""]];
-  const rem = cols.filter(k => (c.remarks || {})[k]);
-  if (rem.length) lines.push([], ["Bemerkungen zu den Terminen"], ...rem.map(k => { const r = c.remarks[k]; return ["Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : ""), r.t, r.by || ""]; }));
-  const csv = "\ufeff" + lines.map(l => l.map(q).join(";")).join("\r\n");
-  const file = new File([csv], iwFileName(c, "csv"), { type: "text/csv" });
+const assetUrl = p => new URL(p, location.href).href;
+let excelJsLoading = null;
+function loadExcelJs() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  return excelJsLoading || (excelJsLoading = new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = "vendor/exceljs.min.js"; s.onload = () => res(window.ExcelJS); s.onerror = () => { excelJsLoading = null; rej(new Error("load")); };
+    document.head.append(s);
+  }));
+}
+async function iwDeliver(file, title) {
   // On phones the share sheet is the most reliable way to save/send the file; otherwise download it.
   if (navigator.canShare && navigator.canShare({ files: [file] }) && (IS_IOS || IS_ANDROID)) {
-    try { await navigator.share({ files: [file], title: "Teilnehmerliste " + c.name }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+    try { await navigator.share({ files: [file], title }); return; } catch (e) { if (e && e.name === "AbortError") return; }
   }
   const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; a.style.display = "none"; document.body.append(a); a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+async function iwExportXlsx(c) {
+  if (state.busy.xlsx) return;
+  state.busy.xlsx = true; paint();
+  try {
+    const [ExcelJS, logo] = await Promise.all([loadExcelJs(), fetch("brand/inner-warrior.png").then(r => r.arrayBuffer())]);
+    const D = iwExportData(c);
+    const wb = new ExcelJS.Workbook(); wb.creator = "sysSport · Out-of-the-Box-Coaching"; wb.created = new Date();
+    const ws = wb.addWorksheet("Teilnehmerliste", { views: [{ state: "frozen", xSplit: 3, ySplit: 7, showGridLines: false }],
+      pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: .4, right: .4, top: .5, bottom: .5, header: .2, footer: .2 } },
+      headerFooter: { oddFooter: "&L&8Out-of-the-Box-Coaching · Inner Warrior&R&8Seite &P von &N" } });
+    const nCols = 3 + D.cols.length + 1;
+    const font = (o = {}) => ({ name: "Calibri", size: 10, color: { argb: "FF" + CI.graphit }, ...o });
+    const fill = hex => ({ type: "pattern", pattern: "solid", fgColor: { argb: "FF" + hex } });
+    const thin = { style: "thin", color: { argb: "FF" + CI.grey } };
+    ws.columns = [{ width: 18 }, { width: 14 }, { width: 8 }, ...D.cols.map(() => ({ width: 7.5 })), { width: 8 }];
+    // Header: kicker, title, info line; logo top right
+    ws.getRow(1).height = 22; ws.getRow(2).height = 30; ws.getRow(3).height = 18; ws.getRow(4).height = 18; ws.getRow(5).height = 8;
+    ws.getCell("A1").value = "TEILNEHMERLISTE · INNER WARRIOR"; ws.getCell("A1").font = font({ bold: true, size: 9, color: { argb: "FF" + CI.red } });
+    ws.getCell("A2").value = c.name.toUpperCase(); ws.getCell("A2").font = font({ bold: true, size: 18, color: { argb: "FF" + CI.black } });
+    ws.getCell("A3").value = [c.school, D.period].filter(Boolean).join("   ·   "); ws.getCell("A3").font = font({ size: 10 });
+    ws.getCell("A4").value = D.sts.length + " Teilnehmer   ·   " + D.heldList.length + " von " + c.sessions + " Terminen   ·   " + (D.avg != null ? "Ø Anwesenheit " + D.avg + " %" : "") + "   ·   Stand " + new Date().toLocaleDateString("de-DE");
+    ws.getCell("A4").font = font({ size: 9, color: { argb: "FF6E6D6D" } });
+    const img = wb.addImage({ buffer: logo, extension: "png" });
+    ws.addImage(img, { tl: { col: Math.max(3, nCols - 5), row: 0.15 }, ext: { width: 230, height: 94 } });
+    // Red rule
+    for (let i = 1; i <= nCols; i++) ws.getRow(5).getCell(i).border = { bottom: { style: "medium", color: { argb: "FF" + CI.red } } };
+    // Table header (rows 6/7)
+    const h1 = ws.getRow(6), h2 = ws.getRow(7); h1.height = 18; h2.height = 16;
+    ["NACHNAME", "VORNAME", "KLASSE", ...D.cols.map(k => "T" + k), "Σ"].forEach((t, i) => { const cl = h1.getCell(i + 1); cl.value = t; });
+    ["", "", "", ...D.cols.map(k => D.dShort(k)), ""].forEach((t, i) => { h2.getCell(i + 1).value = t; });
+    for (const r of [h1, h2]) for (let i = 1; i <= nCols; i++) { const cl = r.getCell(i);
+      cl.fill = fill(CI.red); cl.font = font({ bold: r === h1, size: r === h1 ? 9 : 8, color: { argb: "FFFFFFFF" } });
+      cl.alignment = { horizontal: i <= 3 ? "left" : "center", vertical: "middle", indent: i <= 3 ? 1 : 0 }; }
+    // Body
+    let rn = 8;
+    D.sts.forEach((s, idx) => {
+      const r = ws.getRow(rn++); r.height = 18;
+      r.getCell(1).value = s.last_name || ""; r.getCell(2).value = s.first_name; r.getCell(3).value = s.klasse || "";
+      D.cols.forEach((k, j) => { const m = iwMark(s.id, k), cl = r.getCell(4 + j);
+        cl.value = m && m.present ? "✓" : m && m.note ? "–" : "";
+        if (m && m.note) cl.note = { texts: [{ text: m.note }] };
+        cl.font = font({ bold: !!(m && m.present), size: m && m.present ? 11 : 10, color: { argb: "FF" + (m && m.present ? CI.red : "6E6D6D") } }); });
+      const tot = r.getCell(nCols); tot.value = iwTotal(s.id); tot.font = font({ bold: true });
+      for (let i = 1; i <= nCols; i++) { const cl = r.getCell(i);
+        if (i <= 3) cl.font = font({ bold: i === 1 });
+        cl.alignment = { horizontal: i <= 3 ? "left" : "center", vertical: "middle", indent: i <= 3 ? 1 : 0 };
+        cl.border = { bottom: thin }; if (idx % 2) cl.fill = fill(CI.light); }
+    });
+    // Sum row
+    const sr = ws.getRow(rn++); sr.height = 18; sr.getCell(1).value = "ANWESEND";
+    D.cols.forEach((k, j) => { sr.getCell(4 + j).value = D.held.has(k) ? D.perSession(k) : null; });
+    for (let i = 1; i <= nCols; i++) { const cl = sr.getCell(i); cl.font = font({ bold: true, color: { argb: "FF" + CI.black } });
+      cl.alignment = { horizontal: i <= 3 ? "left" : "center", vertical: "middle", indent: i <= 3 ? 1 : 0 }; cl.border = { top: { style: "medium", color: { argb: "FF" + CI.black } } }; }
+    // Remarks and notes
+    const section = (title, items) => {
+      if (!items.length) return;
+      rn++; const t = ws.getRow(rn++); t.getCell(1).value = title; t.getCell(1).font = font({ bold: true, size: 9, color: { argb: "FF" + CI.red } });
+      for (let i = 1; i <= nCols; i++) t.getCell(i).border = { bottom: { style: "thin", color: { argb: "FF" + CI.red } } };
+      items.forEach(([a, b]) => { const r = ws.getRow(rn); ws.mergeCells(rn, 3, rn, nCols); r.getCell(1).value = a; r.getCell(1).font = font({ bold: true });
+        r.getCell(3).value = b; r.getCell(3).font = font(); r.getCell(3).alignment = { wrapText: true, vertical: "top" }; r.getCell(1).alignment = { vertical: "top" };
+        r.height = Math.max(16, 14 * Math.ceil(String(b).length / 110 + (String(b).match(/\n/g) || []).length)); rn++; });
+    };
+    section("BEMERKUNGEN ZU DEN TERMINEN", D.remarks.map(r => ["Termin " + r.k + (D.dShort(r.k) ? " · " + D.dShort(r.k) : ""), r.t + (r.by ? "  – " + r.by : "")]));
+    section("NOTIZEN ZU TEILNEHMERN", D.notes.map(n => ["Termin " + n.k + (D.dShort(n.k) ? " · " + D.dShort(n.k) : ""), D.nm(n.s) + ": " + n.t]));
+    rn++; const f = ws.getRow(rn); f.getCell(1).value = "Out-of-the-Box-Coaching · sysSport · out-of-the-box.coach"; f.getCell(1).font = font({ size: 8, color: { argb: "FF6E6D6D" } });
+    const buf = await wb.xlsx.writeBuffer();
+    await iwDeliver(new File([buf], iwFileName(c, "xlsx"), { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "Teilnehmerliste " + c.name);
+  } catch (e) { toast("Excel-Export nicht möglich – bitte Internetverbindung prüfen"); }
+  state.busy.xlsx = false; paint();
 }
 function iwPrint(c) {
-  const { sts, cols, dLong, cell } = iwExportData(c);
+  const D = iwExportData(c);
   const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
-  const notes = [];
-  const held = iwHeld(c), used = k => held.has(k);
-  const nm = s => [s.first_name, s.last_name].filter(Boolean).join(" ");
-  const rows = sts.map(s => "<tr><th>" + esc([s.last_name, s.first_name].filter(Boolean).join(", ")) + (iwSub(c, s) ? "<br><small>" + esc(iwSub(c, s)) + "</small>" : "") + "</th>" +
-    cols.map(k => { const m = iwMark(s.id, k); if (m && m.note) notes.push([s, k, m.note]); return "<td>" + (m && m.present ? "✓" : "") + (m && m.note ? "<i class=nt>" + esc(m.note) + "</i>" : "") + "</td>"; }).join("") +
-    "<td><b>" + iwTotal(s.id) + "</b></td></tr>").join("");
-  const html = "<!doctype html><html lang=de><head><meta charset=utf-8><title>" + esc(iwFileName(c, "pdf")) + "</title><style>" +
-    "body{font:12px/1.35 system-ui,sans-serif;margin:16px;color:#000}h1{font-size:18px;margin:0 0 2px}p{margin:0 0 10px;color:#444}" +
-    "table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #999;padding:4px 2px;text-align:center;overflow:hidden}tbody th,tfoot th{text-align:left;font-weight:600;padding-left:5px}thead th:first-child{width:24%}" +
-    "@media (max-width:700px){body{font-size:10px;margin:8px}h1{font-size:15px}}" +
-    "thead th small{display:block;font-weight:400;font-size:10px}td .nt{display:block;font-size:8px;line-height:1.15;color:#7F0002;font-style:italic;overflow-wrap:anywhere;hyphens:auto}ul{margin:4px 0 0;padding-left:20px}@page{size:A4 landscape;margin:12mm}" +
-    "</style></head><body><h1>Teilnehmerliste " + esc(c.name) + "</h1><p>" + esc([c.school, "Stand " + fDay.format(new Date())].filter(Boolean).join(" · ")) + "</p>" +
-    "<table><thead><tr><th style=text-align:left>Name</th>" + cols.map(k => "<th>" + k + "<small>" + esc(dLong(k).slice(0, 6)) + "</small></th>").join("") + "<th>Σ</th></tr></thead><tbody>" + rows + "</tbody>" +
-    "<tfoot><tr><th style=text-align:left>Anwesend</th>" + cols.map(k => "<td>" + (used(k) ? sts.filter(s => iwHere(s.id, k)).length : "") + "</td>").join("") + "<td></td></tr></tfoot></table>" +
-    (cols.some(k => (c.remarks || {})[k]) ? "<p style=\"margin:12px 0 0\"><b>Bemerkungen zu den Terminen</b></p><ul>" + cols.filter(k => (c.remarks || {})[k]).map(k => "<li><b>Termin " + k + (dLong(k) ? " (" + esc(dLong(k).slice(0, 6)) + ")" : "") + ":</b> " + esc(c.remarks[k].t).replace(/\n/g, "<br>") + (c.remarks[k].by ? " <i style=color:#666>– " + esc(c.remarks[k].by) + "</i>" : "") + "</li>").join("") + "</ul>" : "") +
-    (notes.length ? "<p style=\"margin:12px 0 0\"><b>Notizen</b></p><ul>" + notes.map(([s, k, t]) => "<li>" + esc(nm(s)) + ", Termin " + k + (dLong(k) ? " (" + esc(dLong(k).slice(0, 6)) + ")" : "") + ": " + esc(t) + "</li>").join("") + "</ul>" : "") +
-    "<script>setTimeout(()=>print(),300)<\/script></body></html>";
-  const w = window.open("", "_blank");
-  if (!w) { toast("Bitte Pop-ups für die App erlauben"); return; }
-  w.document.open(); w.document.write(html); w.document.close();
+  const body = D.sts.map((s, i) => "<tr" + (i % 2 ? " class=z" : "") + "><th><b>" + esc(s.last_name || s.first_name) + "</b>" + (s.last_name ? " " + esc(s.first_name) : "") +
+      (iwSub(c, s) ? "<small>" + esc(iwSub(c, s)) + "</small>" : "") + "</th>" +
+    D.cols.map(k => { const m = iwMark(s.id, k); return "<td" + (D.held.has(k) ? "" : " class=f") + ">" + (m && m.present ? "<span class=ok>✓</span>" : "") + (m && m.note ? "<i>" + esc(m.note) + "</i>" : "") + "</td>"; }).join("") +
+    "<td class=sum>" + iwTotal(s.id) + "</td></tr>").join("");
+  const info = [["Teilnehmer", D.sts.length], ["Termine", D.heldList.length + "<small>/" + c.sessions + "</small>"], ["Ø Anwesenheit", D.avg != null ? D.avg + "<small>%</small>" : "–"]];
+  const list = (title, items) => items.length ? "<section><div class=kicker><span></span>" + title + "</div><ul>" + items.join("") + "</ul></section>" : "";
+  const css = "@font-face{font-family:'Patua One';src:url(" + assetUrl("fonts/patua-one-latin-400-normal.woff2") + ") format('woff2')}" +
+    "@font-face{font-family:Outfit;font-weight:300;src:url(" + assetUrl("fonts/outfit-latin-300-normal.woff2") + ") format('woff2')}" +
+    "@font-face{font-family:Outfit;font-weight:400;src:url(" + assetUrl("fonts/outfit-latin-400-normal.woff2") + ") format('woff2')}" +
+    "@font-face{font-family:Outfit;font-weight:800;src:url(" + assetUrl("fonts/outfit-latin-800-normal.woff2") + ") format('woff2')}" +
+    "@page{size:A4 landscape;margin:11mm 12mm 12mm}*{box-sizing:border-box}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
+    "body{margin:0;padding:14px;font:300 10.5px/1.4 Outfit,system-ui,sans-serif;color:#1F1E1E;background:#fff}" +
+    "header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:3px solid #7F0002;padding-bottom:10px}" +
+    ".kicker{display:flex;align-items:center;gap:8px;font:800 9px/1 Outfit,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#7F0002}" +
+    ".kicker span{display:inline-block;width:26px;height:5px;border-radius:3px;background:#7F0002}" +
+    "h1{margin:6px 0 2px;font:800 21px/1.1 Outfit,sans-serif;text-transform:uppercase;letter-spacing:.02em;color:#030304}" +
+    ".meta{font-size:11px;color:#1F1E1E}.logo{height:62px;width:auto;flex:none}" +
+    ".info{display:flex;gap:26px;margin:10px 0 12px}.info div{display:flex;align-items:center;gap:8px}" +
+    ".info b{font:400 24px/1 'Patua One',Georgia,serif;color:#030304;border-right:3px solid #7F0002;padding-right:8px}.info b small{font-size:13px;color:#6E6D6D}" +
+    ".info span{font:800 8.5px/1.2 Outfit,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#6E6D6D}" +
+    "table{border-collapse:collapse;width:100%;table-layout:fixed}" +
+    "thead th{background:#7F0002;color:#fff;font:800 9px/1.2 Outfit,sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:6px 2px;text-align:center}" +
+    "thead th small{display:block;font:400 8.5px/1.2 Outfit,sans-serif;letter-spacing:0;opacity:.9;margin-top:2px}" +
+    "thead th:first-child{width:22%;text-align:left;padding-left:8px}thead th.sum{width:5%}" +
+    "tbody th{text-align:left;font-weight:400;padding:5px 8px;font-size:10.5px}tbody th b{font-weight:800;color:#030304}tbody th small{display:block;font-size:8.5px;color:#6E6D6D}" +
+    "td{text-align:center;padding:3px 2px;border-left:1px solid #E7E6E6;vertical-align:middle}" +
+    "tbody tr{border-bottom:1px solid #D9D8D8}tr.z{background:#F3F2F2}" +
+    ".ok{color:#7F0002;font-weight:800;font-size:13px}td i{display:block;font-size:7.5px;line-height:1.15;color:#1F1E1E;font-style:italic;overflow-wrap:anywhere;hyphens:auto}" +
+    "td.sum{font:400 13px/1 'Patua One',Georgia,serif;color:#030304}" +
+    "tfoot th,tfoot td{border-top:2px solid #030304;padding:6px 2px;font:800 10px/1 Outfit,sans-serif;color:#030304}tfoot th{text-align:left;padding-left:8px;letter-spacing:.1em;text-transform:uppercase;font-size:8.5px}" +
+    "section{margin-top:14px;break-inside:avoid}ul{margin:6px 0 0;padding:0;list-style:none;columns:2;column-gap:24px}" +
+    "li{break-inside:avoid;padding:4px 0 4px 10px;border-left:3px solid #B3B2B2;margin-bottom:5px}li b{font-weight:800;color:#030304}li em{color:#6E6D6D}" +
+    "footer{display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding-top:8px;border-top:1px solid #B3B2B2;font-size:8.5px;color:#6E6D6D}footer img{height:22px}" +
+    "@media screen and (max-width:760px){body{padding:8px;font-size:9px}h1{font-size:15px}.logo{height:40px}.info{gap:14px}.info b{font-size:18px}ul{columns:1}}";
+  const html = "<!doctype html><html lang=de><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>" + esc(iwFileName(c, "pdf").replace(/\.pdf$/, "")) + "</title><style>" + css + "</style></head><body>" +
+    "<header><div><div class=kicker><span></span>Teilnehmerliste · Inner Warrior</div><h1>" + esc(c.name) + "</h1><div class=meta>" + esc([c.school, D.period].filter(Boolean).join("  ·  ")) + "</div></div>" +
+    "<img class=logo src='" + assetUrl("brand/inner-warrior.png") + "' alt='Inner Warrior'></header>" +
+    "<div class=info>" + info.map(([l, v]) => "<div><b>" + v + "</b><span>" + l + "</span></div>").join("") + "</div>" +
+    "<table><thead><tr><th>Name</th>" + D.cols.map(k => "<th>T" + k + "<small>" + (D.dShort(k) || "&nbsp;") + "</small></th>").join("") + "<th class=sum>Σ</th></tr></thead><tbody>" + body + "</tbody>" +
+    "<tfoot><tr><th>Anwesend</th>" + D.cols.map(k => "<td>" + (D.held.has(k) ? D.perSession(k) : "") + "</td>").join("") + "<td></td></tr></tfoot></table>" +
+    list("Bemerkungen zu den Terminen", D.remarks.map(r => "<li><b>Termin " + r.k + (D.dShort(r.k) ? " · " + D.dShort(r.k) : "") + "</b><br>" + esc(r.t).replace(/\n/g, "<br>") + (r.by ? " <em>– " + esc(r.by) + "</em>" : "") + "</li>")) +
+    list("Notizen zu Teilnehmern", D.notes.map(n => "<li><b>" + esc(D.nm(n.s)) + "</b> · Termin " + n.k + (D.dShort(n.k) ? " (" + D.dShort(n.k) + ")" : "") + ": " + esc(n.t) + "</li>")) +
+    "<footer><img src='" + assetUrl("brand/ootb-coaching.png") + "' alt='Out-of-the-Box-Coaching'><span>Out-of-the-Box-Coaching · sysSport · Stand " + new Date().toLocaleDateString("de-DE") + "</span></footer>" +
+    "<script>Promise.all([document.fonts.ready].concat([...document.images].map(i=>i.complete?0:new Promise(r=>{i.onload=i.onerror=r})))).then(()=>setTimeout(()=>print(),200))<\/script></body></html>";
+  // A real (blob) document instead of document.write, so fonts and logos load reliably everywhere.
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  const w = window.open(url, "_blank");
+  if (!w) { toast("Bitte Pop-ups für die App erlauben"); URL.revokeObjectURL(url); return; }
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
 const iwSub = (c, s) => [s.klasse ? "Kl. " + s.klasse : "", s.school && s.school !== c.school ? s.school : ""].filter(Boolean).join(" · ");
 /* General remark per session (injuries, observations, talks with the school ...) – stored in iw_courses.remarks via rpc iw_set_remark. */
