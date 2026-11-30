@@ -242,3 +242,29 @@ form.box input{min-width:0}
 .monthend .me-sub{font-weight:700;color:#7F0002}
 .monthend .zeit .btn{background:#030304;color:#fff;border-color:#030304}
 .monthend .zeit .zeitweb{color:#1a1300}
+/* Inner Warrior lists */
+.backlink{display:inline-block;margin-top:14px;text-decoration:underline}
+.iwcard{display:block;color:inherit;text-decoration:none}
+.chip.done{border-color:var(--fg)}
+.iwhead{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;margin:14px 0 10px;font-size:15px}
+.iwdate{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-width:0}
+.iwdate input{max-width:170px;min-height:40px}
+.iwrow{display:flex;align-items:stretch;gap:6px}
+.iwtick{flex:1;min-width:0;display:flex;align-items:center;gap:12px;text-align:left;background:var(--surface);color:var(--fg);border:1px solid var(--line);padding:12px;font:inherit;cursor:pointer;min-height:56px}
+.iwrow.on .iwtick{border-color:var(--accent);background:var(--surface-2)}
+.iwtick .box{flex:none;width:30px;height:30px;border:2px solid var(--muted);display:grid;place-items:center;font-weight:800;font-size:18px}
+.iwrow.on .iwtick .box{background:var(--accent);border-color:var(--accent);color:#fff}
+.iwtick .nm{flex:1;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.iwtick .nm small{color:var(--muted);font-size:12px}
+.iwtick .cnt{flex:none;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.iwmore{flex:none;width:48px;background:var(--surface);color:var(--muted);border:1px solid var(--line);font-size:18px;cursor:pointer}
+.iwgrid{overflow-x:auto;border:1px solid var(--line);-webkit-overflow-scrolling:touch}
+.iwgrid table{border-collapse:collapse;font-size:13px;min-width:100%}
+.iwgrid th,.iwgrid td{border-bottom:1px solid var(--line);padding:0;text-align:center;white-space:nowrap}
+.iwgrid thead th{padding:6px 4px;font-weight:700;color:var(--muted)}
+.iwgrid thead th small{display:block;font-weight:400;font-size:10px}
+.iwgrid tbody th{position:sticky;left:0;background:var(--bg);text-align:left;padding:8px 10px;font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis;z-index:1}
+.iwgrid thead th:first-child{position:sticky;left:0;background:var(--bg);z-index:2;text-align:left;padding-left:10px}
+.iwgrid td button{width:36px;height:36px;background:none;border:0;color:var(--fg);font-size:16px;cursor:pointer}
+.iwgrid .cur{background:var(--surface)}
+.iwgrid td:last-child{padding:0 10px;font-weight:700}

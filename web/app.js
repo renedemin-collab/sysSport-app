@@ -26,7 +26,7 @@ const ZE = { timetrack: "Timetrack", crewmaster: "Crewmeister" };
 const state = {
   authDraft: null, session: null, me: null, route: "heute", authMode: "login", authBusy: false, authMsg: null,
   snaps: {}, links: [], docs: [], settings: {}, loading: true, err: null,
-  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, putz: { states: null, loading: false, err: null, at: 0, pending: {} }, gymTab: "check", chat: { channels: [], msgs: [], reads: {}, open: null, loaded: false, sending: false, push: null }, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: lsGet("syssport-tr") || "alle", wsTrainer: lsGet("syssport-wstr") || "alle", probeTab: "an", wsTab: "termine", docQ: "", docCat: "Alle",
+  team: [], infos: [], colors: [], prep: {}, colorOpen: null, ha: { states: null, loading: false, err: null, at: 0, pending: {} }, putz: { states: null, loading: false, err: null, at: 0, pending: {} }, gymTab: "check", chat: { channels: [], msgs: [], reads: {}, open: null, loaded: false, sending: false, push: null }, att: {}, drafts: {}, attEdit: {}, attPick: {}, saving: {}, preview: false, haOpen: false, open: new Set(), dayFilter: "alle", trainer: lsGet("syssport-tr") || "alle", wsTrainer: lsGet("syssport-wstr") || "alle", probeTab: "an", wsTab: "termine", iw: { courses: [], students: [], marks: [], loaded: false, open: null, sess: null, day: null }, docQ: "", docCat: "Alle",
   admin: { profiles: [], invites: [], loaded: false, lastCode: null }, confirmDel: null, busy: {}
 };
 
@@ -217,6 +217,7 @@ async function loadAll(bg) {
   state.loading = false; P();
   if (isAdmin() && state.route === "mehr") loadAdmin(bg);
   if (realAdmin()) loadMake();
+  if (hasArea("schulen")) loadIw();
 }
 async function loadAdmin(bg) {
   const [p, i] = await Promise.all([
@@ -543,6 +544,200 @@ function prepBox(w) {
 function dealFacts(d) {
   return [d.cls ? klasseText(d.cls) : "", d.tn ? d.tn + (/^\d+$/.test(d.tn.trim()) ? " Teilnehmer" : "") : ""].filter(Boolean).join(" · ");
 }
+/* ---------- Inner Warrior: attendance lists per course (tables iw_courses / iw_students / iw_marks) ---------- */
+const IW_HINT = /inner\s*warrio|\bi\.\s*w\.|\biw\b/i;
+const iwNorm = x => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, " ").trim();
+const iwMatchText = title => String(title || "").replace(/\d{1,2}([:.]\d{2})?\s*[-–]\s*\d{1,2}([:.]\d{2})?\s*(uhr)?/gi, "").replace(/\s+/g, " ").trim();
+async function loadIw() {
+  if (!hasArea("schulen")) return;
+  const I = state.iw;
+  const [c, s, m] = await Promise.all([
+    sb.from("iw_courses").select("*").order("archived").order("name"),
+    sb.from("iw_students").select("*").order("last_name").order("first_name"),
+    sb.from("iw_marks").select("course_id, student_id, session, present, by_name, at")]);
+  if (c.error || s.error || m.error) { I.err = "Teilnehmerlisten konnten nicht geladen werden."; bgPaint(); return; }
+  I.courses = c.data || []; I.students = s.data || []; I.marks = m.data || []; I.loaded = true; I.err = null; bgPaint();
+}
+const iwCourse = id => state.iw.courses.find(c => c.id === id);
+const iwStudents = cid => state.iw.students.filter(s => s.course_id === cid)
+  .sort((a, b) => (a.last_name || "").localeCompare(b.last_name || "", "de") || a.first_name.localeCompare(b.first_name, "de"));
+const iwMark = (sid, n) => state.iw.marks.find(m => m.student_id === sid && m.session === n);
+const iwHeld = c => { const ns = new Set(state.iw.marks.filter(m => m.course_id === c.id).map(m => m.session)); Object.keys(c.dates || {}).forEach(k => ns.add(+k)); return ns; };
+// Calendar appointment -> course (by the course's match text) and the session that belongs to that day
+function iwForAppointment(w) {
+  const t = iwNorm(w.title);
+  return state.iw.courses.find(c => !c.archived && c.match && iwNorm(c.match) && t.includes(iwNorm(c.match))) || null;
+}
+function iwSessionFor(c, day) {
+  const d = c.dates || {};
+  for (let n = 1; n <= c.sessions; n++) if (d[n] === day) return n;
+  for (let n = 1; n <= c.sessions; n++) if (!d[n] && !state.iw.marks.some(m => m.course_id === c.id && m.session === n)) return n;
+  return c.sessions;
+}
+async function iwSaveCourse(c, patch) {
+  Object.assign(c, patch);
+  const r = await sb.from("iw_courses").update(patch).eq("id", c.id);
+  if (r.error) { toast("Speichern nicht möglich"); loadIw(); }
+}
+async function iwToggle(c, st, n) {
+  const k = st.id + "|" + n; if (state.saving[k]) return;
+  const cur = iwMark(st.id, n);
+  state.saving[k] = true;
+  if (cur) state.iw.marks = state.iw.marks.filter(m => m !== cur);
+  else state.iw.marks.push({ course_id: c.id, student_id: st.id, session: n, present: true, by_name: state.me.name, at: new Date().toISOString() });
+  paint();
+  const r = cur ? await sb.from("iw_marks").delete().eq("student_id", st.id).eq("session", n)
+    : await sb.from("iw_marks").upsert({ course_id: c.id, student_id: st.id, session: n, present: true, by_name: state.me.name });
+  delete state.saving[k];
+  if (r.error) { toast("Speichern nicht möglich"); loadIw(); return; }
+  // First tick of a session without date: take today's date (or the appointment's date it was opened from)
+  if (!cur && !(c.dates || {})[n]) await iwSaveCourse(c, { dates: { ...(c.dates || {}), [n]: state.iw.day || todayKey() } });
+  paint();
+}
+function iwOpen(c, n, day) { state.iw.sess = n || null; state.iw.day = day || null; location.hash = "#iw/" + c.id; }
+function iwButton(w) {
+  if (!hasArea("schulen") || !IW_HINT.test(w.title) || !state.iw.loaded) return null;
+  const c = iwForAppointment(w), day = dayKey(w.s);
+  if (c) { const n = iwSessionFor(c, day);
+    return h("div", { class: "actions" }, h("button", { class: "btn small cta", type: "button", onclick: () => iwOpen(c, n, day) }, "Teilnehmerliste · Termin " + n)); }
+  return h("div", { class: "actions" }, h("button", { class: "btn small", type: "button", onclick: () => {
+    state.iw.draft = { name: iwMatchText(w.title), match: iwMatchText(w.title).replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim(), school: "", sessions: 12 }; state.wsTab = "listen"; location.hash = "#schulen"; paint(); } }, "Teilnehmerliste anlegen"));
+}
+function iwTabs() {
+  return h("div", { class: "chips", role: "group", "aria-label": "Ansicht" }, [["termine", "Termine & Anfragen"], ["listen", "Teilnehmerlisten"]].map(([k, l]) =>
+    h("button", { class: "chip", type: "button", "aria-pressed": state.wsTab === k ? "true" : "false", onclick: () => { state.wsTab = k; paint(); } }, l)));
+}
+function iwCourseForm(c) {
+  const d = c || state.iw.draft || { name: "", school: "", match: "", sessions: 12 };
+  const f = h("form", { class: "box" },
+    h("div", { class: "kicker", style: "margin:0" }, c ? "Liste bearbeiten" : "Neue Teilnehmerliste"),
+    h("label", { class: "f" }, "Kursname", h("input", { type: "text", name: "n", required: true, maxlength: 120, value: d.name || "", placeholder: "z. B. Inner Warrior SFZ Mitte 1" })),
+    h("label", { class: "f" }, "Schule (Standard für neue Schüler)", h("input", { type: "text", name: "s", maxlength: 120, value: d.school || "", placeholder: "z. B. SFZ Mitte" })),
+    h("label", { class: "f" }, "Anzahl Termine", h("input", { type: "number", name: "k", min: 1, max: 20, value: d.sessions || 12, inputmode: "numeric" })),
+    h("label", { class: "f" }, "Stichwort im Kalender (verknüpft die Termine, optional)", h("input", { type: "text", name: "m", maxlength: 120, value: d.match || "", placeholder: "z. B. I.W. SFZ Mitte 1" })),
+    h("div", { class: "actions" }, h("button", { class: "btn cta", type: "submit" }, c ? "Speichern" : "Liste anlegen"),
+      c ? null : h("button", { class: "btn", type: "button", onclick: () => { state.iw.draft = null; state.iw.form = false; paint(); } }, "Abbrechen")));
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    const row = { name: f.n.value.trim(), school: f.s.value.trim() || null, sessions: Math.max(1, Math.min(20, +f.k.value || 12)), match: f.m.value.trim() || null };
+    if (!row.name) return;
+    if (c) { await iwSaveCourse(c, row); state.iw.edit = false; toast("Gespeichert"); paint(); return; }
+    const r = await sb.from("iw_courses").insert({ ...row, created_by: state.me.id }).select().single();
+    if (r.error) { toast("Anlegen nicht möglich"); return; }
+    state.iw.courses.push(r.data); state.iw.draft = null; state.iw.form = false; iwOpen(r.data);
+  });
+  return f;
+}
+function viewIwList() {
+  const I = state.iw, v = [];
+  if (I.err) v.push(h("p", { class: "note err" }, I.err));
+  if (!I.loaded) { v.push(h("p", { class: "sub" }, "Lade …")); return v; }
+  if (I.form || I.draft) v.push(iwCourseForm(null));
+  else v.push(h("div", { class: "actions", style: "margin-top:12px" }, h("button", { class: "btn cta", type: "button", onclick: () => { I.form = true; paint(); } }, "+ Neue Teilnehmerliste")));
+  const list = I.courses.filter(c => !!c.archived === !!I.showArch);
+  v.push(h("div", { class: "kicker" }, I.showArch ? "Archiv" : "Laufende Kurse", h("span", { class: "cnt" }, String(list.length))));
+  v.push(list.length ? h("div", { class: "list" }, list.map(c => {
+    const n = iwStudents(c.id).length, held = iwHeld(c).size;
+    return h("a", { class: "lead iwcard", href: "#iw/" + c.id },
+      h("div", { class: "head" }, h("div", { style: "min-width:0" }, h("div", { class: "ttl" }, c.name), c.school ? h("div", { class: "sub" }, c.school) : null),
+        h("span", { class: "pill ok" }, held + "/" + c.sessions)),
+      h("div", { class: "sub" }, n + (n === 1 ? " Teilnehmer" : " Teilnehmer") + (c.match ? " · mit Kalender verknüpft" : "")));
+  })) : h("p", { class: "empty" }, I.showArch ? "Keine archivierten Listen." : "Noch keine Teilnehmerliste. Leg eine an – oder tippe bei einem Inner-Warrior-Termin auf „Teilnehmerliste anlegen“."));
+  v.push(h("div", { class: "actions" }, h("button", { class: "btn small", type: "button", onclick: () => { I.showArch = !I.showArch; paint(); } }, I.showArch ? "Laufende Kurse zeigen" : "Archiv zeigen")));
+  return v;
+}
+function viewIwCourse(id) {
+  const I = state.iw, c = iwCourse(id);
+  const back = h("a", { class: "sub backlink", href: "#schulen", onclick: () => { state.wsTab = "listen"; } }, "← Alle Teilnehmerlisten");
+  if (!I.loaded) return [back, h("p", { class: "sub" }, "Lade …")];
+  if (!c) return [back, h("p", { class: "empty" }, "Diese Liste gibt es nicht mehr.")];
+  const sts = iwStudents(c.id), dates = c.dates || {};
+  let n = I.sess && I.sess <= c.sessions ? I.sess : null;
+  if (!n) { const t = todayKey(); n = Object.keys(dates).map(Number).find(k => dates[k] === t) || iwSessionFor(c, t); I.sess = n; }
+  const fD = k => { const d = dates[k]; return d ? d.slice(8, 10) + "." + d.slice(5, 7) + "." : ""; };
+  const v = [back, h("h1", null, c.name), h("p", { class: "sub", style: "margin:6px 0 0" }, [c.school, sts.length + " Teilnehmer", c.archived ? "archiviert" : ""].filter(Boolean).join(" · "))];
+  // Session picker
+  v.push(h("div", { class: "chips", role: "group", "aria-label": "Termin" },
+    Array.from({ length: c.sessions }, (_, i) => i + 1).map(k => h("button", { class: "chip" + (iwHeld(c).has(k) ? " done" : ""), type: "button", "aria-pressed": k === n ? "true" : "false",
+      onclick: () => { I.sess = k; I.day = null; paint(); } }, "Termin " + k + (fD(k) ? " · " + fD(k) : ""))),
+    c.sessions < 20 ? h("button", { class: "chip", type: "button", title: "Nachholtermin hinzufügen", onclick: () => { iwSaveCourse(c, { sessions: c.sessions + 1 }); I.sess = c.sessions; paint(); } }, "+ Termin") : null));
+  const here = sts.filter(s => iwMark(s.id, n)).length;
+  const dateIn = h("input", { type: "date", value: dates[n] || "", "aria-label": "Datum Termin " + n, style: "min-width:0;flex:1", onchange: e => {
+    const nd = { ...dates }; if (e.target.value) nd[n] = e.target.value; else delete nd[n]; iwSaveCourse(c, { dates: nd }); paint(); } });
+  v.push(h("div", { class: "iwhead" }, h("div", null, h("b", null, "Termin " + n), " · " + here + " von " + sts.length + " da"), h("label", { class: "iwdate" }, "Datum", dateIn)));
+  // Tick list for the selected session
+  v.push(sts.length ? h("div", { class: "list" }, sts.map(s => {
+    const m = iwMark(s.id, n), total = state.iw.marks.filter(x => x.student_id === s.id).length;
+    if (I.editStudent === s.id) return iwStudentEdit(c, s);
+    return h("div", { class: "iwrow" + (m ? " on" : "") },
+      h("button", { class: "iwtick", type: "button", "aria-pressed": m ? "true" : "false", disabled: !!state.saving[s.id + "|" + n], onclick: () => iwToggle(c, s, n) },
+        h("span", { class: "box" }, m ? "✓" : ""),
+        h("span", { class: "nm" }, h("b", null, [s.last_name, s.first_name].filter(Boolean).join(", ")), s.school && s.school !== c.school ? h("small", null, s.school) : null),
+        h("span", { class: "cnt" }, total + "/" + c.sessions)),
+      h("button", { class: "iwmore", type: "button", "aria-label": "Bearbeiten", onclick: () => { I.editStudent = s.id; paint(); } }, "✎"));
+  })) : h("p", { class: "empty" }, "Noch keine Teilnehmer – unten hinzufügen."));
+  v.push(iwStudentAdd(c));
+  // Overview grid
+  if (sts.length) {
+    v.push(h("div", { class: "kicker" }, "Übersicht"));
+    const cols = Array.from({ length: c.sessions }, (_, i) => i + 1);
+    v.push(h("div", { class: "iwgrid" }, h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Name"), cols.map(k => h("th", { class: k === n ? "cur" : "" }, String(k), h("small", null, fD(k)))), h("th", null, "Σ"))),
+      h("tbody", null, sts.map(s => h("tr", null, h("th", null, [s.last_name, s.first_name].filter(Boolean).join(", ")),
+        cols.map(k => h("td", { class: k === n ? "cur" : "" }, h("button", { type: "button", "aria-label": s.first_name + " Termin " + k, onclick: () => iwToggle(c, s, k) }, iwMark(s.id, k) ? "✓" : "·"))),
+        h("td", null, String(state.iw.marks.filter(x => x.student_id === s.id).length))))))));
+  }
+  // Course settings
+  v.push(I.edit ? iwCourseForm(c) : null);
+  v.push(h("div", { class: "actions" },
+    h("button", { class: "btn small", type: "button", onclick: () => { I.edit = !I.edit; paint(); } }, I.edit ? "Bearbeiten schließen" : "Liste bearbeiten"),
+    h("button", { class: "btn small", type: "button", onclick: async () => { await iwSaveCourse(c, { archived: !c.archived }); toast(c.archived ? "Archiviert" : "Wieder aktiv"); paint(); } }, c.archived ? "Aus Archiv holen" : "Kurs abschließen (archivieren)"),
+    isAdmin() ? h("button", { class: "btn small danger", type: "button", onclick: async () => {
+      if (!confirm("Liste „" + c.name + "“ mit allen Teilnehmern und Häkchen endgültig löschen?")) return;
+      const r = await sb.from("iw_courses").delete().eq("id", c.id); if (r.error) { toast("Löschen nicht möglich"); return; }
+      I.courses = I.courses.filter(x => x.id !== c.id); state.wsTab = "listen"; location.hash = "#schulen"; toast("Gelöscht"); } }, "Liste löschen") : null));
+  return v;
+}
+function iwStudentAdd(c) {
+  const f = h("form", { class: "box iwadd" },
+    h("div", { class: "kicker", style: "margin:0" }, "Teilnehmer hinzufügen"),
+    h("div", { class: "row" }, h("input", { type: "text", name: "fn", placeholder: "Vorname", required: true, maxlength: 60, autocomplete: "off" }),
+      h("input", { type: "text", name: "ln", placeholder: "Nachname", maxlength: 60, autocomplete: "off" })),
+    h("input", { type: "text", name: "sc", placeholder: "Schule" + (c.school ? " (leer = " + c.school + ")" : ""), maxlength: 120, autocomplete: "off" }),
+    h("button", { class: "btn cta", type: "submit" }, "Hinzufügen"));
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    const row = { course_id: c.id, first_name: f.fn.value.trim(), last_name: f.ln.value.trim(), school: f.sc.value.trim() || c.school || null };
+    if (!row.first_name) return;
+    const r = await sb.from("iw_students").insert(row).select().single();
+    if (r.error) { toast("Hinzufügen nicht möglich"); return; }
+    state.iw.students.push(r.data); toast(row.first_name + " hinzugefügt"); paint();
+    const nf = document.querySelector(".iwadd input[name=fn]"); if (nf) nf.focus();
+  });
+  return f;
+}
+function iwStudentEdit(c, s) {
+  const f = h("form", { class: "box" },
+    h("div", { class: "row" }, h("input", { type: "text", name: "fn", value: s.first_name, required: true, maxlength: 60, "aria-label": "Vorname" }),
+      h("input", { type: "text", name: "ln", value: s.last_name || "", maxlength: 60, "aria-label": "Nachname" })),
+    h("input", { type: "text", name: "sc", value: s.school || "", maxlength: 120, placeholder: "Schule" }),
+    h("div", { class: "actions" }, h("button", { class: "btn cta small", type: "submit" }, "Speichern"),
+      h("button", { class: "btn small", type: "button", onclick: () => { state.iw.editStudent = null; paint(); } }, "Abbrechen"),
+      h("button", { class: "btn small danger", type: "button", onclick: async () => {
+        if (!confirm(s.first_name + " aus der Liste entfernen (inkl. Häkchen)?")) return;
+        const r = await sb.from("iw_students").delete().eq("id", s.id); if (r.error) { toast("Entfernen nicht möglich"); return; }
+        state.iw.students = state.iw.students.filter(x => x.id !== s.id); state.iw.marks = state.iw.marks.filter(m => m.student_id !== s.id);
+        state.iw.editStudent = null; paint(); } }, "Entfernen")));
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    const patch = { first_name: f.fn.value.trim(), last_name: f.ln.value.trim(), school: f.sc.value.trim() || null };
+    if (!patch.first_name) return;
+    const r = await sb.from("iw_students").update(patch).eq("id", s.id);
+    if (r.error) { toast("Speichern nicht möglich"); return; }
+    Object.assign(s, patch); state.iw.editStudent = null; paint();
+  });
+  return f;
+}
 function wsCard(w) {
   const time = w.allDay ? "Ganztags" : fTime.format(new Date(w.s));
   const ms = matchDeals(w.title);
@@ -551,6 +746,7 @@ function wsCard(w) {
     h("div", { class: "ttl" }, w.title),
     ms.map(d => dealDetails(d, ms.length > 1)),
     ms.length || WORKSHOP_HINT.test(w.title) ? prepBox(w) : null,
+    iwButton(w),
     w.loc ? h("div", { class: "loc" }, h("a", { href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(w.loc), target: "_blank", rel: "noopener" }, w.loc)) : null,
     w.team.length ? h("div", { class: "team" }, w.team.map(n => h("span", null, n))) : null);
 }
@@ -1016,7 +1212,8 @@ function syncButton() {
 }
 function viewSchulen() {
   const ws = schulTermine(), ds = deals();
-  const v = [h("h1", null, "Kurse an Schulen")];
+  const v = [h("h1", null, "Kurse an Schulen"), iwTabs()];
+  if (state.wsTab === "listen") return v.concat(viewIwList());
   const sb0 = syncButton(); if (sb0) v.push(h("div", { class: "actions", style: "margin-top:10px" }, sb0));
   if (!ws && !ds) return v.concat(noData("Kalender/HubSpot"));
   const now = Date.now();
@@ -1457,7 +1654,7 @@ function paint() {
     h("button", { class: "iconbtn" + (state.loading ? " spin" : ""), type: "button", "aria-label": "Neu laden", onclick: loadAll },
       icon("refresh"))));
   const r = state.route;
-  const nodes = r === "chat" ? viewChat() : !tabAllowed(r) ? viewHeute() : r === "gym" ? viewGymHA() : r === "training" ? viewGym() : r === "schulen" ? viewSchulen() : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
+  const nodes = r === "chat" ? viewChat() : !tabAllowed(r) ? viewHeute() : r === "gym" ? viewGymHA() : r === "training" ? viewGym() : r === "schulen" ? (state.iw.open ? viewIwCourse(state.iw.open) : viewSchulen()) : r === "probe" ? viewProbe() : r === "mehr" ? viewMehr() : viewHeute();
   const banner = state.preview ? h("div", { class: "preview" }, h("span", null, "Ansicht als Trainer – so sieht dein Team die App."),
     h("button", { class: "btn small", type: "button", onclick: () => { state.preview = false; paint(); } }, "Beenden")) : null;
   const main = h("main", { class: "wrap" }, banner, r !== "chat" ? monthEndBanner() : null, state.err ? h("p", { class: "note err" }, state.err) : null, nodes);
@@ -1497,7 +1694,10 @@ function paintKeepFocus(id) { if (id) return bgPaint();
 }
 function route() {
   const [r, arg] = (location.hash || "").slice(1).split("/");
-  state.route = r === "check" ? "gym" : r === "chat" ? "chat" : (ALL_TABS.some(([k]) => k === r) ? r : "heute");
+  state.route = r === "check" ? "gym" : r === "chat" ? "chat" : r === "iw" ? "schulen" : (ALL_TABS.some(([k]) => k === r) ? r : "heute");
+  const wasOpen = state.iw.open; state.iw.open = r === "iw" ? (arg || null) : null;
+  if (state.iw.open !== wasOpen) { state.iw.edit = false; state.iw.editStudent = null; if (!state.iw.open) { state.iw.sess = null; state.iw.day = null; } }
+  if (state.route === "schulen" && hasArea("schulen")) loadIw();
   if (state.route === "chat") { state.chat.open = arg || null; if (!state.chat.loaded) loadChat(); else markRead(); checkPush(); }
   paint(); window.scrollTo(0, 0);
   if (state.route === "mehr" && isAdmin() && !state.admin.loaded) loadAdmin();
