@@ -607,7 +607,7 @@ function iwNoteEdit(c, s, n) {
   const f = h("form", { class: "box iwnote" },
     h("label", { class: "f" }, "Notiz zu " + s.first_name + " · Termin " + n + " (optional)",
       h("input", { type: "text", name: "nt", maxlength: 300, value: (m && m.note) || "", placeholder: "z. B. entschuldigt, kam später, Elterngespräch …", autocomplete: "off" })),
-    h("div", { class: "chips", style: "margin-top:6px" }, ["entschuldigt", "krank", "kam später", "ging früher"].map(t =>
+    h("div", { class: "chips", style: "margin-top:6px" }, ["entschuldigt", "krank", "Praktikum", "Schulausschuss", "Austritt", "kam später", "ging früher"].map(t =>
       h("button", { class: "chip", type: "button", onclick: () => { f.nt.value = t; } }, t))),
     h("div", { class: "actions" }, h("button", { class: "btn cta small", type: "submit" }, "Notiz speichern"),
       h("button", { class: "btn small", type: "button", onclick: () => { state.iw.noteFor = null; paint(); } }, "Abbrechen"),
@@ -769,7 +769,7 @@ async function iwExportCsv(c) {
   const lines = [["Kurs", c.name], ["Schule", c.school || ""], ["Stand", fDay.format(new Date()) + " " + fTime.format(new Date())], [],
     ["Nachname", "Vorname", "Klasse", "Schule", ...cols.map(k => "Termin " + k + (dLong(k) ? " (" + dLong(k) + ")" : "")), "Anwesend gesamt"],
     ...sts.map(s => [s.last_name, s.first_name, s.klasse || "", s.school || c.school || "", ...cols.map(k => cell(s.id, k)), iwTotal(s.id) + "/" + c.sessions]),
-    ["", "", "", "Anwesend pro Termin", ...cols.map(k => String(sts.filter(s => iwHere(s.id, k)).length)), ""]];
+    ["", "", "", "Anwesend pro Termin", ...cols.map(k => iwHeld(c).has(k) ? String(sts.filter(s => iwHere(s.id, k)).length) : ""), ""]];
   const csv = "\ufeff" + lines.map(l => l.map(q).join(";")).join("\r\n");
   const file = new File([csv], iwFileName(c, "csv"), { type: "text/csv" });
   // On phones the share sheet is the most reliable way to save/send the file; otherwise download it.
@@ -783,17 +783,20 @@ function iwPrint(c) {
   const { sts, cols, dLong, cell } = iwExportData(c);
   const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
   const notes = [];
+  const held = iwHeld(c), used = k => held.has(k);
+  const nm = s => [s.first_name, s.last_name].filter(Boolean).join(" ");
   const rows = sts.map(s => "<tr><th>" + esc([s.last_name, s.first_name].filter(Boolean).join(", ")) + (iwSub(c, s) ? "<br><small>" + esc(iwSub(c, s)) + "</small>" : "") + "</th>" +
     cols.map(k => { const m = iwMark(s.id, k); if (m && m.note) notes.push([s, k, m.note]); return "<td>" + (m && m.present ? "✓" : "") + (m && m.note ? "<sup>" + notes.length + "</sup>" : "") + "</td>"; }).join("") +
     "<td><b>" + iwTotal(s.id) + "</b></td></tr>").join("");
   const html = "<!doctype html><html lang=de><head><meta charset=utf-8><title>" + esc(iwFileName(c, "pdf")) + "</title><style>" +
     "body{font:12px/1.35 system-ui,sans-serif;margin:16px;color:#000}h1{font-size:18px;margin:0 0 2px}p{margin:0 0 10px;color:#444}" +
-    "table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:4px 5px;text-align:center}tbody th{text-align:left;font-weight:600}" +
+    "table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #999;padding:4px 2px;text-align:center;overflow:hidden}tbody th,tfoot th{text-align:left;font-weight:600;padding-left:5px}thead th:first-child{width:24%}" +
+    "@media (max-width:700px){body{font-size:10px;margin:8px}h1{font-size:15px}}" +
     "thead th small{display:block;font-weight:400;font-size:10px}td sup{color:#7F0002}ol{margin:12px 0 0;padding-left:20px}@page{size:A4 landscape;margin:12mm}" +
     "</style></head><body><h1>Teilnehmerliste " + esc(c.name) + "</h1><p>" + esc([c.school, "Stand " + fDay.format(new Date())].filter(Boolean).join(" · ")) + "</p>" +
     "<table><thead><tr><th style=text-align:left>Name</th>" + cols.map(k => "<th>" + k + "<small>" + esc(dLong(k).slice(0, 6)) + "</small></th>").join("") + "<th>Σ</th></tr></thead><tbody>" + rows + "</tbody>" +
-    "<tfoot><tr><th style=text-align:left>Anwesend</th>" + cols.map(k => "<td>" + sts.filter(s => iwHere(s.id, k)).length + "</td>").join("") + "<td></td></tr></tfoot></table>" +
-    (notes.length ? "<ol>" + notes.map(([s, k, t]) => "<li>" + esc(s.first_name + " " + (s.last_name || "")) + ", Termin " + k + ": " + esc(t) + "</li>").join("") + "</ol>" : "") +
+    "<tfoot><tr><th style=text-align:left>Anwesend</th>" + cols.map(k => "<td>" + (used(k) ? sts.filter(s => iwHere(s.id, k)).length : "") + "</td>").join("") + "<td></td></tr></tfoot></table>" +
+    (notes.length ? "<ol>" + notes.map(([s, k, t]) => "<li>" + esc(nm(s)) + ", Termin " + k + (dLong(k) ? " (" + esc(dLong(k).slice(0, 6)) + ")" : "") + ": " + esc(t) + "</li>").join("") + "</ol>" : "") +
     "<script>setTimeout(()=>print(),300)<\/script></body></html>";
   const w = window.open("", "_blank");
   if (!w) { toast("Bitte Pop-ups für die App erlauben"); return; }
