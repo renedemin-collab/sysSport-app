@@ -547,7 +547,7 @@ function dealFacts(d) {
 /* ---------- Inner Warrior: attendance lists per course (tables iw_courses / iw_students / iw_marks) ---------- */
 const IW_HINT = /inner\s*warrio|\bi\.\s*w\.|\biw\b/i;
 const iwNorm = x => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, " ").trim();
-const iwMatchText = title => String(title || "").replace(/\d{1,2}([:.]\d{2})?\s*[-–]\s*\d{1,2}([:.]\d{2})?\s*(uhr)?/gi, "").replace(/\s+/g, " ").trim();
+const iwMatchText = title => String(title || "").replace(/\d{1,2}([:.]\d{2})?\s*([-–]|bis)\s*\d{1,2}([:.]\d{2})?\s*(uhr)?/gi, "").replace(/\s+/g, " ").trim();
 async function loadIw() {
   if (!hasArea("schulen")) return;
   const I = state.iw;
